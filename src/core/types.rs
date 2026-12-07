@@ -430,6 +430,7 @@ pub enum TechStack {
     Rspec,
     Ruff,
     Black,
+    Ty,
     CMake,
     Gcc,
     Clang,
@@ -459,6 +460,7 @@ impl TechStack {
             TechStack::Rspec => "rspec",
             TechStack::Ruff => "ruff",
             TechStack::Black => "black",
+            TechStack::Ty => "ty",
             TechStack::CMake => "cmake",
             TechStack::Gcc => "gcc",
             TechStack::Clang => "clang",
@@ -510,6 +512,7 @@ impl std::str::FromStr for TechStack {
             "rspec" => Ok(TechStack::Rspec),
             "ruff" | "python-lint" => Ok(TechStack::Ruff),
             "black" => Ok(TechStack::Black),
+            "ty" | "python-type-check" => Ok(TechStack::Ty),
             "cmake" | "cmake-build" => Ok(TechStack::CMake),
             "gcc" | "g++" => Ok(TechStack::Gcc),
             "clang" | "clang++" => Ok(TechStack::Clang),
@@ -1354,6 +1357,7 @@ mod types_tests {
         assert_eq!("rspec".parse::<TechStack>().unwrap(), TechStack::Rspec);
         assert_eq!("ruff".parse::<TechStack>().unwrap(), TechStack::Ruff);
         assert_eq!("black".parse::<TechStack>().unwrap(), TechStack::Black);
+        assert_eq!("ty".parse::<TechStack>().unwrap(), TechStack::Ty);
         assert_eq!("cmake".parse::<TechStack>().unwrap(), TechStack::CMake);
         assert_eq!("gcc".parse::<TechStack>().unwrap(), TechStack::Gcc);
         assert_eq!("clang".parse::<TechStack>().unwrap(), TechStack::Clang);
@@ -1376,6 +1380,10 @@ mod types_tests {
         assert_eq!("ruby".parse::<TechStack>().unwrap(), TechStack::Rubocop);
         assert_eq!("rails".parse::<TechStack>().unwrap(), TechStack::Rubocop);
         assert_eq!("python-lint".parse::<TechStack>().unwrap(), TechStack::Ruff);
+        assert_eq!(
+            "python-type-check".parse::<TechStack>().unwrap(),
+            TechStack::Ty
+        );
         assert_eq!("cmake-build".parse::<TechStack>().unwrap(), TechStack::CMake);
         assert_eq!("g++".parse::<TechStack>().unwrap(), TechStack::Gcc);
         assert_eq!("clang++".parse::<TechStack>().unwrap(), TechStack::Clang);

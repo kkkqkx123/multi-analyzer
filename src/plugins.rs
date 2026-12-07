@@ -29,6 +29,7 @@ pub fn create_registry() -> PluginRegistry {
     registry.register(Box::new(python::PytestAnalyzer::new()));
     registry.register(Box::new(python::RuffAnalyzer::new()));
     registry.register(Box::new(python::BlackAnalyzer::new()));
+    registry.register(Box::new(python::TyAnalyzer::new()));
 
     // Registering the Java Analyzers
     registry.register(Box::new(java::MavenAnalyzer::new()));

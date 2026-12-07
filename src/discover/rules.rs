@@ -145,6 +145,13 @@ pub const PYTHON_RULES: &[CommandRule] = &[
         prefixes: &["black"],
         category: "Python",
     },
+    CommandRule {
+        pattern: r"^ty\b\s*(.*)$",
+        tech_stack: TechStack::Ty,
+        subcommand_template: "{1}",
+        prefixes: &["ty"],
+        category: "Python",
+    },
 ];
 
 /// Go ecosystem rules
@@ -370,6 +377,13 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::Black,
         subcommand_template: "{1}",
         prefixes: &["black"],
+        category: "Python",
+    },
+    CommandRule {
+        pattern: r"^ty\b\s*(.*)$",
+        tech_stack: TechStack::Ty,
+        subcommand_template: "{1}",
+        prefixes: &["ty"],
         category: "Python",
     },
     // ============ Go ============

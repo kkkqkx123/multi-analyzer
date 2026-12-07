@@ -912,6 +912,7 @@ fn show_help() {
     println!("  pytest        Python/Pytest projects         (aliases: py.test)");
     println!("  ruff          Python linter                  (aliases: python-lint)");
     println!("  black         Python code formatter");
+    println!("  ty            Python type checker (Astral)   (aliases: python-type-check)");
     println!("  npm           Node.js/npm projects           (aliases: node)");
     println!("  pnpm          Node.js/pnpm projects");
     println!("  yarn          Node.js/yarn projects");
@@ -953,6 +954,7 @@ fn show_help() {
     println!("  analyzer pnpm \"exec tsc --noEmit\"");
     println!("  analyzer yarn \"audit\"");
     println!("  analyzer mypy \"--strict .\"");
+    println!("  analyzer ty \"check .\"");
     println!("  analyzer pytest \"-v\"");
     println!("  analyzer go \"vet ./...\"");
     println!("  analyzer maven \"compile\"");
