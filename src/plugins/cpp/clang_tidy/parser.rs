@@ -27,8 +27,10 @@ impl ClangTidyParser {
     /// Returns true when the line is a clang-tidy code-context display line
     /// that should NOT be parsed as an Issue. Context lines look like:
     ///
-    ///     10 |     int foo = 42;
-    ///        |         ^~~~~~~~~~~
+    /// ```text
+    /// 10 |     int foo = 42;
+    ///    |         ^~~~~~~~~~~
+    /// ```
     fn is_context_line(line: &str) -> bool {
         let trimmed = line.trim();
         // Empty lines are not context lines (they separate blocks).

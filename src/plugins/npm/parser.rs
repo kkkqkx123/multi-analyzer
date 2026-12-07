@@ -3,7 +3,7 @@
 
 use crate::config::filter_compiler::compile_toml_filter;
 use crate::config::filter_registry::FilterRegistry;
-use crate::core::utils::OutputPostProcessor;
+use crate::core::utils::{is_tui_border_line, OutputPostProcessor};
 use crate::core::{
     BaseParser, Issue, IssueLevel, Location, OutputParser, ParseResult, ParsedTestOutput, TestCase,
     TestOutputParser, TestStatus, TestSummary,
@@ -838,6 +838,92 @@ impl NpmParser {
 
         (None, current_index + 1)
     }
+
+    /// Parse Prisma CLI error blocks.
+    ///
+    /// Prisma prints errors as a standalone `Error: Pdddd` (or, in Prisma 6.x,
+    /// `Error code: Pdddd`) line followed by message lines. Decorative
+    /// TUI/box-drawing lines (e.g. `─`, `│`, `╭`) are skipped. Multiple blocks
+    /// may appear.
+    ///
+    /// Returns all issues found starting at `start_index` plus the index of
+    /// the first unconsumed line.
+    fn parse_prisma_errors(
+        &self,
+        lines: &[(Option<String>, String)],
+        start_index: usize,
+    ) -> (Vec<Issue>, usize) {
+        let mut issues = Vec::new();
+        let mut i = start_index;
+
+        while i < lines.len() {
+            let content = lines[i].1.trim();
+            let Some(code) = Self::prisma_error_code(content) else {
+                break;
+            };
+
+            i += 1; // consume the `Error: Pdddd` marker line
+
+            // Collect every non-empty, non-decoration line as part of the
+            // message body. Blank lines separate paragraphs but do not end the
+            // block; the next `Error: Pdddd` marker does.
+            let mut message_lines: Vec<String> = Vec::new();
+            while i < lines.len() {
+                let candidate = lines[i].1.trim();
+                if Self::prisma_error_code(candidate).is_some() {
+                    break; // next error block
+                }
+                if candidate.is_empty() || is_tui_border_line(candidate) {
+                    i += 1;
+                    continue;
+                }
+                message_lines.push(Self::clean_prisma_decoration(candidate));
+                i += 1;
+            }
+
+            let message = if message_lines.is_empty() {
+                format!("Prisma error {}", code)
+            } else {
+                message_lines.join("\n")
+            };
+
+            let location = Self::extract_prisma_location(&message)
+                .unwrap_or_else(|| Location::new("schema.prisma"));
+            issues.push(
+                Issue::new(IssueLevel::Error, message, location).with_code(code),
+            );
+        }
+
+        (issues, i)
+    }
+
+    /// Return the `Pdddd` code when `line` is a Prisma error marker.
+    ///
+    /// Two CLI spellings are recognized:
+    /// - `Error: P1001`       (design-doc sample / older CLI)
+    /// - `Error code: P1012`  (Prisma 6.x `validate` output)
+    fn prisma_error_code(line: &str) -> Option<String> {
+        let re = regex::Regex::new(r"^Error(?:\s+code)?:\s*(P\d{4})\s*$").ok()?;
+        let caps = re.captures(line.trim())?;
+        Some(caps.get(1)?.as_str().to_string())
+    }
+
+    /// Remove residual ASCII-art symbols from a Prisma message line.
+    fn clean_prisma_decoration(line: &str) -> String {
+        let cleaned = line
+            .trim_start_matches(|c: char| matches!(c, '│' | '┃' | '>' | '*' | '•'))
+            .trim();
+        cleaned.to_string()
+    }
+
+    /// Extract a `(file:line)` location hint from a Prisma message, if present.
+    fn extract_prisma_location(message: &str) -> Option<Location> {
+        let re = regex::Regex::new(r"(?:(\S+\.\w+):(\d+))").ok()?;
+        let caps = re.captures(message)?;
+        let file = caps.get(1)?.as_str();
+        let line: u32 = caps.get(2)?.as_str().parse().ok()?;
+        Some(Location::new(file).with_line(line))
+    }
 }
 
 impl Default for NpmParser {
@@ -872,6 +958,34 @@ impl OutputParser for NpmParser {
             // Update current package context when we see a new package
             if package.is_some() {
                 current_package = package.clone();
+            }
+
+            // Prisma error blocks are multi-line and start with `Error: Pdddd`.
+            // Consume the whole block at once so its message lines are not
+            // misparsed as ESLint/TypeScript diagnostics.
+            if NpmParser::prisma_error_code(line).is_some() {
+                let (mut prisma_issues, new_index) =
+                    self.parse_prisma_errors(&lines_with_packages, i);
+                for issue in &mut prisma_issues {
+                    if let Some(ref pkg) = current_package {
+                        issue.package = Some(pkg.clone());
+                    }
+                }
+                issues.append(&mut prisma_issues);
+                i = new_index;
+                continue;
+            }
+
+            // Prisma 6.x prints a free-form `Error: <description>` line right
+            // before the `Error code: Pdddd` marker. Skip it here so the
+            // generic error parser does not emit a duplicate issue; the next
+            // iteration consumes it as part of the Prisma block.
+            if line.trim().starts_with("Error:")
+                && i + 1 < lines_with_packages.len()
+                && NpmParser::prisma_error_code(lines_with_packages[i + 1].1.trim()).is_some()
+            {
+                i += 1;
+                continue;
             }
 
             // Prioritize parsing of TypeScript formats (formats with parentheses)
@@ -973,6 +1087,13 @@ impl OutputParser for NpmParser {
 
 impl TestOutputParser for NpmParser {
     fn parse_test_output(&self, output: &str) -> ParsedTestOutput {
+        // Playwright's JSON reporter output is structured rather than line-based.
+        // Detect it before the text-based Jest/Vitest/Mocha parsers so the JSON
+        // body is not misread as generic diagnostics.
+        if let Some(playwright) = self.parse_playwright_json(output) {
+            return playwright;
+        }
+
         let mut result = ParsedTestOutput::new();
 
         // 1. Reuse of existing logic to resolve compilation/type-checking issues
@@ -1326,6 +1447,125 @@ impl NpmParser {
             filtered: 0,
             execution_time: None,
         })
+    }
+
+    /// Parse Playwright JSON reporter output into a structured test result.
+    ///
+    /// Detection requires a top-level `suites` array and a `stats` object with
+    /// `expected`/`unexpected`/`skipped` keys. These markers are mutually
+    /// exclusive with Jest's `testResults` top-level key.
+    ///
+    /// Test names are composed as `suite title › spec title (projectName)`.
+    /// Status mapping: `passed` -> Passed, `failed`/`timedOut` -> Failed,
+    /// `skipped` -> Ignored. The runner-declared `stats` counters are the
+    /// authoritative summary; `duration` (milliseconds) is converted to seconds.
+    fn parse_playwright_json(&self, text: &str) -> Option<ParsedTestOutput> {
+        let value: serde_json::Value = serde_json::from_str(text).ok()?;
+        let obj = value.as_object()?;
+
+        let suites = obj.get("suites")?.as_array()?;
+        let stats = obj.get("stats")?.as_object()?;
+
+        let expected = stats.get("expected")?.as_u64()? as usize;
+        let unexpected = stats.get("unexpected")?.as_u64()? as usize;
+        let skipped = stats.get("skipped")?.as_u64()? as usize;
+
+        let mut result = ParsedTestOutput::new();
+
+        for suite in suites {
+            let suite_title = suite.get("title").and_then(|v| v.as_str()).unwrap_or("");
+            let specs = match suite.get("specs").and_then(|v| v.as_array()) {
+                Some(specs) => specs,
+                None => continue,
+            };
+
+            for spec in specs {
+                let spec_title = spec.get("title").and_then(|v| v.as_str()).unwrap_or("");
+                let tests = match spec.get("tests").and_then(|v| v.as_array()) {
+                    Some(tests) => tests,
+                    None => continue,
+                };
+
+                for test in tests {
+                    let project = test
+                        .get("projectName")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let name = if project.is_empty() {
+                        format!("{} › {}", suite_title, spec_title)
+                    } else {
+                        format!("{} › {} ({})", suite_title, spec_title, project)
+                    };
+
+                    let results = match test.get("results").and_then(|v| v.as_array()) {
+                        Some(results) if !results.is_empty() => results,
+                        _ => {
+                            // A test with no results is treated as skipped.
+                            result.ignored_tests.push(TestCase::new(
+                                name,
+                                TestStatus::Ignored(None),
+                            ));
+                            continue;
+                        }
+                    };
+
+                    // Playwright may emit multiple results (retries). The last
+                    // result is the final outcome, matching its reporter.
+                    let final_result = match results.last() {
+                        Some(result) => result,
+                        None => continue,
+                    };
+                    let status_str = final_result
+                        .get("status")
+                        .and_then(|v| v.as_str())
+                        .unwrap_or("");
+                    let duration_ms = final_result
+                        .get("duration")
+                        .and_then(|v| v.as_u64())
+                        .unwrap_or(0);
+                    let execution_time = duration_ms as f64 / 1000.0;
+
+                    let failure_message = final_result
+                        .get("error")
+                        .and_then(|e| e.get("message"))
+                        .and_then(|v| v.as_str());
+
+                    let test_case = match status_str {
+                        "passed" => {
+                            TestCase::new(name, TestStatus::Passed).with_execution_time(execution_time)
+                        }
+                        "failed" | "timedOut" => {
+                            let mut tc = TestCase::new(name, TestStatus::Failed)
+                                .with_execution_time(execution_time);
+                            if let Some(msg) = failure_message {
+                                tc = tc.with_failure_details(msg);
+                            }
+                            tc
+                        }
+                        "skipped" => TestCase::new(name, TestStatus::Ignored(None)),
+                        _ => continue,
+                    };
+
+                    match test_case.status {
+                        TestStatus::Passed => result.passed_tests.push(test_case),
+                        TestStatus::Failed => result.failed_tests.push(test_case),
+                        TestStatus::Ignored(_) => result.ignored_tests.push(test_case),
+                    }
+                }
+            }
+        }
+
+        result.test_summary = Some(TestSummary {
+            total: expected + unexpected + skipped,
+            passed: expected,
+            failed: unexpected,
+            ignored: skipped,
+            measured: 0,
+            filtered: 0,
+            execution_time: None,
+        });
+
+        Some(result)
     }
 }
 
@@ -1956,5 +2196,235 @@ Failed:    @pnpm-turbo/web#lint
             Some("@pnpm-turbo/web"),
             "Package context should be preserved"
         );
+    }
+
+    // ── Playwright JSON reporter ─────────────────────────────────────
+
+    const PLAYWRIGHT_SAMPLE: &str = r#"{
+  "config": { "rootDir": "/app" },
+  "suites": [{
+    "title": "checkout.spec.ts",
+    "specs": [{
+      "title": "applies coupon",
+      "tests": [{
+        "projectName": "chromium",
+        "results": [{ "status": "passed", "duration": 120 }]
+      }]
+    }, {
+      "title": "rejects expired coupon",
+      "tests": [{
+        "projectName": "chromium",
+        "results": [{ "status": "failed", "duration": 250, "error": { "message": "expected 10 to be 20", "stack": "at checkout.spec.ts:12" } }]
+      }]
+    }, {
+      "title": "skips gift wrap",
+      "tests": [{
+        "projectName": "firefox",
+        "results": [{ "status": "skipped" }]
+      }]
+    }]
+  }],
+  "stats": { "expected": 1, "unexpected": 1, "skipped": 1 }
+}"#;
+
+    #[test]
+    fn test_parse_playwright_json_summary() {
+        let parser = NpmParser::new();
+        let result = parser
+            .parse_playwright_json(PLAYWRIGHT_SAMPLE)
+            .expect("playwright JSON should be detected");
+        let summary = result.test_summary.expect("summary should be present");
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.passed, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.ignored, 1);
+    }
+
+    #[test]
+    fn test_parse_playwright_json_names_and_status() {
+        let parser = NpmParser::new();
+        let result = parser
+            .parse_playwright_json(PLAYWRIGHT_SAMPLE)
+            .expect("playwright JSON should be detected");
+        assert_eq!(result.passed_tests.len(), 1);
+        assert_eq!(result.failed_tests.len(), 1);
+        assert_eq!(result.ignored_tests.len(), 1);
+
+        assert_eq!(
+            result.passed_tests[0].name,
+            "checkout.spec.ts › applies coupon (chromium)"
+        );
+        assert!(matches!(
+            result.failed_tests[0].status,
+            TestStatus::Failed
+        ));
+        assert_eq!(
+            result.failed_tests[0].failure_details.as_deref(),
+            Some("expected 10 to be 20")
+        );
+        assert!(matches!(
+            result.ignored_tests[0].status,
+            TestStatus::Ignored(_)
+        ));
+    }
+
+    #[test]
+    fn test_parse_playwright_json_execution_time_seconds() {
+        let parser = NpmParser::new();
+        let result = parser
+            .parse_playwright_json(PLAYWRIGHT_SAMPLE)
+            .expect("playwright JSON should be detected");
+        // 120 ms -> 0.12 s, 250 ms -> 0.25 s
+        assert!((result.passed_tests[0].execution_time.unwrap() - 0.12).abs() < 1e-9);
+        assert!((result.failed_tests[0].execution_time.unwrap() - 0.25).abs() < 1e-9);
+    }
+
+    #[test]
+    fn test_parse_playwright_json_timed_out_is_failed() {
+        let parser = NpmParser::new();
+        let json = r#"{
+  "suites": [{ "title": "s.spec.ts", "specs": [{ "title": "slow", "tests": [
+    { "projectName": "chromium", "results": [{ "status": "timedOut", "duration": 1000, "error": { "message": "Timeout 1000ms exceeded" } }] }
+  ] }] }],
+  "stats": { "expected": 0, "unexpected": 1, "skipped": 0 }
+}"#;
+        let result = parser
+            .parse_playwright_json(json)
+            .expect("playwright JSON should be detected");
+        assert_eq!(result.failed_tests.len(), 1);
+        assert_eq!(
+            result.failed_tests[0].failure_details.as_deref(),
+            Some("Timeout 1000ms exceeded")
+        );
+    }
+
+    #[test]
+    fn test_parse_playwright_json_rejects_jest_shape() {
+        let parser = NpmParser::new();
+        let jest = r#"{"numTotalTests": 1, "testResults": []}"#;
+        assert!(parser.parse_playwright_json(jest).is_none());
+    }
+
+    #[test]
+    fn test_parse_test_output_dispatches_playwright() {
+        let parser = NpmParser::new();
+        let result = <NpmParser as TestOutputParser>::parse_test_output(&parser, PLAYWRIGHT_SAMPLE);
+        let summary = result.test_summary.expect("summary should be present");
+        assert_eq!(summary.failed, 1);
+        assert_eq!(result.failed_tests.len(), 1);
+    }
+
+    // ── Prisma CLI errors ────────────────────────────────────────────
+
+    #[test]
+    fn test_parse_prisma_single_error() {
+        let parser = NpmParser::new();
+        let output = "\
+Error: P1001
+
+Can't reach database server at `localhost:5432`
+
+Please make sure your database server is running at `localhost:5432`.
+";
+        let lines: Vec<(Option<String>, String)> = output
+            .lines()
+            .map(|l| (None, l.to_string()))
+            .collect();
+        let (issues, _) = parser.parse_prisma_errors(&lines, 0);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code.as_deref(), Some("P1001"));
+        assert_eq!(issues[0].level, IssueLevel::Error);
+        assert!(issues[0].message.contains("Can't reach database server"));
+        assert!(issues[0].message.contains("localhost:5432"));
+    }
+
+    #[test]
+    fn test_parse_prisma_multiple_errors_with_decoration() {
+        let parser = NpmParser::new();
+        let output = "\
+Error: P1001
+│
+│ Can't reach database server at `localhost:5432`
+╰─────────────────
+Error: P4000
+
+Introspection failed: The database schema is not healthy:
+
+  - The `User` table has a column `email` with a type Prisma does not support.
+";
+        let lines: Vec<(Option<String>, String)> = output
+            .lines()
+            .map(|l| (None, l.to_string()))
+            .collect();
+        let (issues, _) = parser.parse_prisma_errors(&lines, 0);
+        assert_eq!(issues.len(), 2, "both error blocks should be captured");
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("P1001")));
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("P4000")));
+        let p1001 = issues.iter().find(|i| i.code.as_deref() == Some("P1001")).unwrap();
+        // The `│ ` prefix is stripped from the message line.
+        assert!(p1001.message.contains("Can't reach database server"));
+        assert!(!p1001.message.contains('│'));
+        assert!(issues
+            .iter()
+            .any(|i| i.message.contains("Introspection failed")));
+    }
+
+    #[test]
+    fn test_parse_prisma_location_hint() {
+        let parser = NpmParser::new();
+        let output = "\
+Error: P1012
+
+Validation error: Type `Foo` does not exist at schema.prisma:15
+";
+        let lines: Vec<(Option<String>, String)> = output
+            .lines()
+            .map(|l| (None, l.to_string()))
+            .collect();
+        let (issues, _) = parser.parse_prisma_errors(&lines, 0);
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].location.file_path, "schema.prisma");
+        assert_eq!(issues[0].location.line_number, Some(15));
+    }
+
+    #[test]
+    fn test_parse_prisma_via_full_parse() {
+        let parser = NpmParser::new();
+        let output = "\
+Error: P1001
+
+Can't reach database server at `localhost:5432`
+";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code.as_deref(), Some("P1001"));
+        assert!(matches!(issues[0].level, IssueLevel::Error));
+    }
+
+    #[test]
+    fn test_parse_prisma_6_error_code_spelling() {
+        // Prisma 6.x `validate` emits `Error code: P1012` followed by a
+        // schema location hint in `file:line` form.
+        let parser = NpmParser::new();
+        let output = "\
+Prisma schema loaded from prisma/schema.prisma
+
+Error: Prisma schema validation - (validate wasm)
+Error code: P1012
+error: Type \"DoesNotExist\" is neither a built-in type.
+  -->  prisma/schema.prisma:20
+   |
+19 |   authorId Int
+20 |   missing  DoesNotExist
+   |
+
+Validation Error Count: 1
+";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1, "the P1012 block should be captured");
+        assert_eq!(issues[0].code.as_deref(), Some("P1012"));
+        assert_eq!(issues[0].level, IssueLevel::Error);
+        assert_eq!(issues[0].location.file_path, "prisma/schema.prisma");
+        assert_eq!(issues[0].location.line_number, Some(20));
     }
 }

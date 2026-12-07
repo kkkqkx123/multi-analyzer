@@ -68,6 +68,62 @@ impl NpmAnalyzer {
     pub fn yarn() -> Self {
         Self::new(PackageManager::Yarn)
     }
+
+    /// Build a directly-executable command for CLI tools that are discovered
+    /// through the npm tech stack but are not npm scripts (Playwright, Prisma).
+    ///
+    /// The discover rules normalize such commands to `run playwright test ...`
+    /// or `run prisma <action> ...`. Those would become `npm run playwright ...`
+    /// and require a matching project script. Instead, translate them into the
+    /// package manager's exec form so the tool runs without a script:
+    ///
+    /// - npm:   `npx playwright test ... --reporter=json` / `npx prisma <action> ...`
+    /// - pnpm:  `pnpm exec playwright test ... --reporter=json` / `pnpm exec prisma <action> ...`
+    /// - yarn:  `yarn playwright test ... --reporter=json` / `yarn prisma <action> ...`
+    ///
+    /// Playwright always receives `--reporter=json` (unless the user already
+    /// supplied one) so the JSON parser gets structured output. A `CI=true`
+    /// environment is set to keep runners in non-interactive mode.
+    fn build_tool_command(&self, command_str: &str) -> Option<CommandBuilder> {
+        let trimmed = command_str.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let mut tokens: Vec<&str> = trimmed.split_whitespace().collect();
+        // The discover rules prepend `run`; users may also type the tool name
+        // directly (e.g. `analyzer npm "playwright test"`). Accept both.
+        if tokens.first() == Some(&"run") {
+            tokens.remove(0);
+        }
+
+        let tool = *tokens.first()?;
+        let is_playwright = tool == "playwright";
+        let is_prisma = tool == "prisma";
+        if !is_playwright && !is_prisma {
+            return None;
+        }
+
+        let mut builder = match self.package_manager {
+            PackageManager::Npm => CommandBuilder::new("npx"),
+            PackageManager::Pnpm => {
+                CommandBuilder::new("pnpm").arg("exec")
+            }
+            PackageManager::Yarn => CommandBuilder::new("yarn"),
+        };
+        builder = builder.arg(tool);
+        for arg in tokens.iter().skip(1) {
+            builder = builder.arg(*arg);
+        }
+
+        if is_playwright
+            && !tokens.iter().any(|a| a.contains("--reporter=json") || *a == "--reporter")
+        {
+            builder = builder.arg("--reporter=json");
+        }
+
+        Some(builder.env("CI", "true"))
+    }
 }
 
 impl Default for NpmAnalyzer {
@@ -90,7 +146,14 @@ impl BuildAnalyzer for NpmAnalyzer {
     }
 
     fn analyze(&self, options: &AnalyzeOptions) -> Result<AnalysisResult, AnalyzerError> {
-        let builder = self.package_manager.build_command(options);
+        let command_str = options
+            .subcommand
+            .as_ref()
+            .map(|s| s.as_str())
+            .unwrap_or("");
+        let builder = self
+            .build_tool_command(command_str)
+            .unwrap_or_else(|| self.package_manager.build_command(options));
         let result = run_analyzer(&builder, &self.parser, options)?;
         eprintln!("Found {} issues", result.total_issues);
         Ok(result)
@@ -115,6 +178,11 @@ impl TestAnalyzer for NpmAnalyzer {
     }
 
     fn build_test_command(&self, options: &TestOptions) -> CommandBuilder {
+        // Playwright/Prisma are not npm scripts; normalize them to an exec form.
+        if let Some(builder) = self.build_tool_command(&options.command) {
+            return builder;
+        }
+
         let mut builder = CommandBuilder::new(self.package_manager.as_str());
 
         // Default to "test" if no command specified
@@ -138,5 +206,105 @@ impl TestAnalyzer for NpmAnalyzer {
 
     fn test_parser(&self) -> Option<&dyn TestOutputParser> {
         Some(&self.parser)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_build_tool_command_playwright_npm() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("run playwright test")
+            .expect("playwright should be normalized");
+        assert_eq!(
+            builder.command_string(),
+            "npx playwright test --reporter=json"
+        );
+    }
+
+    #[test]
+    fn test_build_tool_command_playwright_direct() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("playwright test --project=chromium")
+            .expect("playwright should be normalized");
+        assert_eq!(
+            builder.command_string(),
+            "npx playwright test --project=chromium --reporter=json"
+        );
+    }
+
+    #[test]
+    fn test_build_tool_command_playwright_keeps_explicit_reporter() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("run playwright test --reporter=json")
+            .expect("playwright should be normalized");
+        assert_eq!(
+            builder.command_string(),
+            "npx playwright test --reporter=json"
+        );
+    }
+
+    #[test]
+    fn test_build_tool_command_playwright_pnpm() {
+        let analyzer = NpmAnalyzer::pnpm();
+        let builder = analyzer
+            .build_tool_command("run playwright test")
+            .expect("playwright should be normalized");
+        assert_eq!(
+            builder.command_string(),
+            "pnpm exec playwright test --reporter=json"
+        );
+    }
+
+    #[test]
+    fn test_build_tool_command_playwright_yarn() {
+        let analyzer = NpmAnalyzer::yarn();
+        let builder = analyzer
+            .build_tool_command("run playwright test")
+            .expect("playwright should be normalized");
+        assert_eq!(
+            builder.command_string(),
+            "yarn playwright test --reporter=json"
+        );
+    }
+
+    #[test]
+    fn test_build_tool_command_prisma_npm() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("run prisma validate")
+            .expect("prisma should be normalized");
+        assert_eq!(builder.command_string(), "npx prisma validate");
+    }
+
+    #[test]
+    fn test_build_tool_command_prisma_db_push() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("run prisma db push")
+            .expect("prisma should be normalized");
+        assert_eq!(builder.command_string(), "npx prisma db push");
+    }
+
+    #[test]
+    fn test_build_tool_command_prisma_direct() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("prisma migrate dev")
+            .expect("prisma should be normalized");
+        assert_eq!(builder.command_string(), "npx prisma migrate dev");
+    }
+
+    #[test]
+    fn test_build_tool_command_ignores_ordinary_script() {
+        let analyzer = NpmAnalyzer::npm();
+        assert!(analyzer.build_tool_command("run lint").is_none());
+        assert!(analyzer.build_tool_command("test").is_none());
+        assert!(analyzer.build_tool_command("").is_none());
     }
 }

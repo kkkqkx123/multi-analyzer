@@ -165,6 +165,46 @@ impl DotnetParser {
         Some(issue)
     }
 
+    /// Parse a NuGet restore diagnostic emitted by `dotnet restore`.
+    ///
+    /// Format:
+    ///   {file}({line},{col}): error|warning NU{4 digits}: {message}
+    ///   {file} : error|warning NU{4 digits}: {message}
+    ///
+    /// NuGet diagnostics carry an `NU\d{4}` code and may omit file/line/column.
+    /// Requiring the `NU` code keeps ordinary MSBuild/compiler errors from being
+    /// misclassified as restore diagnostics.
+    fn parse_nuget_diagnostic(&self, line: &str) -> Option<Issue> {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+
+        let re = regex::Regex::new(
+            r"^(.+?)(?:\((\d+)(?:,(\d+))?\))?\s*:\s*(error|warning)\s+(NU\d{4})\s*:\s*(.+?)\s*$",
+        )
+        .ok()?;
+
+        let caps = re.captures(trimmed)?;
+
+        let file_path = caps.get(1)?.as_str().trim().to_string();
+        let level_str = caps.get(4)?.as_str();
+        let code = caps.get(5)?.as_str().to_string();
+        let message = caps.get(6)?.as_str().trim().to_string();
+
+        let level = self.base.detect_level(level_str)?;
+
+        let mut location = Location::new(file_path);
+        if let Some(line_num) = caps.get(2).and_then(|m| m.as_str().parse::<u32>().ok()) {
+            location = location.with_line(line_num);
+        }
+        if let Some(col_num) = caps.get(3).and_then(|m| m.as_str().parse::<u32>().ok()) {
+            location = location.with_column(col_num);
+        }
+
+        Some(Issue::new(level, message, location).with_code(code))
+    }
+
     /// Parse a single test result line from dotnet test output.
     ///   Passed  TestNamespace.TestClass.TestMethod
     ///   Failed  TestNamespace.TestClass.TestMethod
@@ -244,6 +284,14 @@ impl OutputParser for DotnetParser {
             }
 
             if let Some(issue) = self.parse_format_issue(line) {
+                issues.push(issue);
+                continue;
+            }
+
+            // NuGet restore diagnostics use an `NU\d{4}` code and may omit
+            // line/column. Try them before the generic MSBuild formats so the
+            // `path : error NU1101: msg` shape is captured explicitly.
+            if let Some(issue) = self.parse_nuget_diagnostic(line) {
                 issues.push(issue);
                 continue;
             }
@@ -416,5 +464,84 @@ src/Util.cs(25,10): warning CA1050: Declare types in namespaces [MyApp.csproj]
             .count();
         assert_eq!(error_count, 1);
         assert_eq!(warning_count, 1);
+    }
+
+    // ── NuGet restore diagnostics ────────────────────────────────────
+
+    #[test]
+    fn test_parse_nuget_error_without_location() {
+        let parser = DotnetParser::new();
+        let line = "/app/App.csproj : error NU1101: Unable to find package Foo. No packages exist with this id in source(s): nuget.org";
+        let issue = parser.parse_nuget_diagnostic(line).unwrap();
+
+        assert_eq!(issue.location.file_path, "/app/App.csproj");
+        assert_eq!(issue.location.line_number, None);
+        assert_eq!(issue.location.column_number, None);
+        assert_eq!(issue.code, Some("NU1101".to_string()));
+        assert!(matches!(issue.level, IssueLevel::Error));
+        assert!(issue.message.starts_with("Unable to find package Foo"));
+        assert!(issue.message.contains("source(s): nuget.org"));
+        assert!(!issue.message.ends_with(' '));
+    }
+
+    #[test]
+    fn test_parse_nuget_warning_without_location() {
+        let parser = DotnetParser::new();
+        let line = "/app/App.csproj : warning NU1603: Bar 1.0.0 depends on Baz >= 2.0.0 but Baz 1.0.0 was resolved.";
+        let issue = parser.parse_nuget_diagnostic(line).unwrap();
+
+        assert_eq!(issue.code, Some("NU1603".to_string()));
+        assert!(matches!(issue.level, IssueLevel::Warning));
+        assert!(issue.message.contains("Baz 1.0.0 was resolved"));
+    }
+
+    #[test]
+    fn test_parse_nuget_with_line_and_column() {
+        let parser = DotnetParser::new();
+        let line = "App.csproj(12,7): error NU1301: Unable to load the service index for source.";
+        let issue = parser.parse_nuget_diagnostic(line).unwrap();
+
+        assert_eq!(issue.location.file_path, "App.csproj");
+        assert_eq!(issue.location.line_number, Some(12));
+        assert_eq!(issue.location.column_number, Some(7));
+        assert_eq!(issue.code, Some("NU1301".to_string()));
+        assert!(matches!(issue.level, IssueLevel::Error));
+    }
+
+    #[test]
+    fn test_parse_nuget_with_line_only() {
+        let parser = DotnetParser::new();
+        let line = "App.csproj(9): warning NU1701: Package restored using a different framework.";
+        let issue = parser.parse_nuget_diagnostic(line).unwrap();
+
+        assert_eq!(issue.location.line_number, Some(9));
+        assert_eq!(issue.location.column_number, None);
+        assert_eq!(issue.code, Some("NU1701".to_string()));
+    }
+
+    #[test]
+    fn test_parse_nuget_does_not_match_ordinary_msbuild_error() {
+        let parser = DotnetParser::new();
+        // Ordinary compiler/MSBuild errors carry non-NU codes; the NuGet
+        // parser must not claim them so they stay on the MSBuild path.
+        let line = "App.csproj : error CS1001: Identifier expected";
+        assert!(parser.parse_nuget_diagnostic(line).is_none());
+    }
+
+    #[test]
+    fn test_parse_full_restore_output() {
+        let parser = DotnetParser::new();
+        let output = "\
+Determining packages to restore from \"/app/App.csproj\"...
+/app/App.csproj : error NU1101: Unable to find package Foo. No packages exist with this id in source(s): nuget.org
+/app/App.csproj : warning NU1603: Bar 1.0.0 depends on Baz >= 2.0.0 but Baz 1.0.0 was resolved.
+Failed to restore /app/App.csproj (in 1.2 sec).
+";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 2);
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("NU1101")
+            && matches!(i.level, IssueLevel::Error)));
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("NU1603")
+            && matches!(i.level, IssueLevel::Warning)));
     }
 }

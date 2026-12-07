@@ -113,6 +113,24 @@ pub const NODE_RULES: &[CommandRule] = &[
         prefixes: &["yarn"],
         category: "Node.js",
     },
+    CommandRule {
+        // Playwright E2E runner. Mapped to the npm stack; the analyzer
+        // normalizes the subcommand to `npx playwright test --reporter=json`.
+        pattern: r"^(?:playwright|npx playwright)\s+test",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run playwright test",
+        prefixes: &["playwright", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Prisma CLI. Mapped to the npm stack; the analyzer normalizes the
+        // subcommand to `npx prisma <rest>`.
+        pattern: r"^(?:prisma|npx prisma)\s+(migrate|validate|generate|db\s+push)",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run prisma {1}",
+        prefixes: &["prisma", "npx"],
+        category: "Node.js",
+    },
 ];
 
 /// Python ecosystem rules
@@ -200,7 +218,7 @@ pub const JAVA_RULES: &[CommandRule] = &[
 /// .NET ecosystem rules
 pub const DOTNET_RULES: &[CommandRule] = &[
     CommandRule {
-        pattern: r"^dotnet\s+(build|test|format)",
+        pattern: r"^dotnet\s+(restore|build|test|format)",
         tech_stack: TechStack::Dotnet,
         subcommand_template: "{1}",
         prefixes: &["dotnet"],
@@ -364,6 +382,24 @@ pub const RULES: &[CommandRule] = &[
         prefixes: &["yarn"],
         category: "Node.js",
     },
+    CommandRule {
+        // Playwright E2E runner. Mapped to the npm stack; the analyzer
+        // normalizes the subcommand to `npx playwright test --reporter=json`.
+        pattern: r"^(?:playwright|npx playwright)\s+test",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run playwright test",
+        prefixes: &["playwright", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Prisma CLI. Mapped to the npm stack; the analyzer normalizes the
+        // subcommand to `npx prisma <rest>`.
+        pattern: r"^(?:prisma|npx prisma)\s+(migrate|validate|generate|db\s+push)",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run prisma {1}",
+        prefixes: &["prisma", "npx"],
+        category: "Node.js",
+    },
     // ============ Python ============
     CommandRule {
         pattern: r"^mypy\b\s*(.*)$",
@@ -439,7 +475,7 @@ pub const RULES: &[CommandRule] = &[
     },
     // ============ .NET ============
     CommandRule {
-        pattern: r"^dotnet\s+(build|test|format)",
+        pattern: r"^dotnet\s+(restore|build|test|format)",
         tech_stack: TechStack::Dotnet,
         subcommand_template: "{1}",
         prefixes: &["dotnet"],
@@ -693,6 +729,25 @@ pub const GO_FORMAT_RULES: &[FormatDetectionRule] = &[
         all_of: &[],
         parenthesized: false,
     },
+    // golangci-lint must be checked before the broad go-vet "return value /
+    // is not checked" rule: a line like "... is not checked (errcheck)" is a
+    // golangci-lint issue, but it also satisfies that go-vet predicate. The
+    // trailing parenthesized linter name is the more specific signal.
+    FormatDetectionRule {
+        format: "golangci-lint",
+        any_of: &[
+            "errcheck",
+            "gosimple",
+            "govet",
+            "ineffassign",
+            "staticcheck",
+            "unused",
+            "deadcode",
+            "gofmt",
+        ],
+        all_of: &[],
+        parenthesized: true,
+    },
     FormatDetectionRule {
         format: "go-vet",
         any_of: &["Printf format"],
@@ -715,21 +770,6 @@ pub const GO_FORMAT_RULES: &[FormatDetectionRule] = &[
         ],
         all_of: &[],
         parenthesized: false,
-    },
-    FormatDetectionRule {
-        format: "golangci-lint",
-        any_of: &[
-            "errcheck",
-            "gosimple",
-            "govet",
-            "ineffassign",
-            "staticcheck",
-            "unused",
-            "deadcode",
-            "gofmt",
-        ],
-        all_of: &[],
-        parenthesized: true,
     },
 ];
 
@@ -762,6 +802,18 @@ mod format_detection_tests {
     #[test]
     fn test_detect_golangci_lint_format() {
         let lines = ["main.go:1:2: (errcheck) unchecked error"];
+        assert_eq!(
+            detect_format(&lines, GO_FORMAT_RULES),
+            Some("golangci-lint")
+        );
+    }
+
+    #[test]
+    fn test_detect_golangci_lint_trailing_linter_not_go_vet() {
+        // A typical golangci-lint errcheck line also contains the phrases
+        // "return value" and "is not checked", which the broad go-vet rule
+        // matches. The trailing parenthesized linter name must win.
+        let lines = ["main.go:20:3: Error return value of `fmt.Println` is not checked (errcheck)"];
         assert_eq!(
             detect_format(&lines, GO_FORMAT_RULES),
             Some("golangci-lint")
