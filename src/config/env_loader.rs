@@ -29,6 +29,20 @@ pub fn apply_env_vars(config: &mut AppConfig) {
             config.filter.max_line_length = n;
         }
     }
+    if let Ok(val) = std::env::var("ANALYZER_FILTER_PATHS") {
+        config.filter.filter_paths = val
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect();
+    }
+    if let Ok(val) = std::env::var("ANALYZER_SUCCESS_SHORT_CIRCUIT") {
+        match val.as_str() {
+            "false" | "0" => config.report.success_short_circuit = false,
+            "true" | "1" => config.report.success_short_circuit = true,
+            _ => {}
+        }
+    }
     // Analyse la variable TEE
     if let Ok(val) = std::env::var("ANALYZER_TEE") {
         match val.as_str() {
@@ -46,6 +60,16 @@ pub fn apply_env_vars(config: &mut AppConfig) {
             "failures" => config.tee.mode = TeeMode::Failures,
             "never" => config.tee.mode = TeeMode::Never,
             _ => {}
+        }
+    }
+    if let Ok(val) = std::env::var("ANALYZER_MAX_FILES") {
+        if let Ok(n) = val.parse::<usize>() {
+            config.tee.max_files = n;
+        }
+    }
+    if let Ok(val) = std::env::var("ANALYZER_MAX_FILE_SIZE") {
+        if let Ok(n) = val.parse::<usize>() {
+            config.tee.max_file_size = n;
         }
     }
 }

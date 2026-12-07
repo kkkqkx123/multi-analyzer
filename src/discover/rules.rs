@@ -92,7 +92,7 @@ pub const RUST_RULES: &[CommandRule] = &[
 /// Node.js ecosystem rules
 pub const NODE_RULES: &[CommandRule] = &[
     CommandRule {
-        pattern: r"^npm\s+(run\s+)?(lint|typecheck|audit|test)",
+        pattern: r"^npm\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
         tech_stack: TechStack::Npm,
         subcommand_template: "run {2}",
         prefixes: &["npm"],
@@ -100,14 +100,14 @@ pub const NODE_RULES: &[CommandRule] = &[
     },
     CommandRule {
         // Generic: pnpm [any flags/args] [run] <subcommand>
-        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|audit|test|exec\s+tsc)",
+        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|type-check|audit|test|exec\s+tsc)",
         tech_stack: TechStack::Pnpm,
         subcommand_template: "{1}",
         prefixes: &["pnpm"],
         category: "Node.js",
     },
     CommandRule {
-        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|audit|test)",
+        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
         tech_stack: TechStack::Yarn,
         subcommand_template: "run {2}",
         prefixes: &["yarn"],
@@ -224,6 +224,20 @@ pub const RUBY_RULES: &[CommandRule] = &[
         prefixes: &["rspec", "bundle"],
         category: "Ruby",
     },
+    CommandRule {
+        pattern: r"^(bundle\s+exec\s+)?rake\b\s*(.*)$",
+        tech_stack: TechStack::Rubocop,
+        subcommand_template: "rake {2}",
+        prefixes: &["rake", "bundle"],
+        category: "Ruby",
+    },
+    CommandRule {
+        pattern: r"^(bundle\s+exec\s+)?rails\b\s*(.*)$",
+        tech_stack: TechStack::Rubocop,
+        subcommand_template: "rails {2}",
+        prefixes: &["rails", "bundle"],
+        category: "Ruby",
+    },
 ];
 
 /// C++ ecosystem rules
@@ -281,7 +295,7 @@ pub const CPP_RULES: &[CommandRule] = &[
         category: "C++",
     },
     CommandRule {
-        pattern: r"^(cl\.exe|msvc)\s+",
+        pattern: r"^(cl\.exe|cl|msvc)\s+",
         tech_stack: TechStack::Msvc,
         subcommand_template: "/Zs",
         prefixes: &["cl", "msvc"],
@@ -329,7 +343,7 @@ pub const RULES: &[CommandRule] = &[
     },
     // ============ Node.js ============
     CommandRule {
-        pattern: r"^npm\s+(run\s+)?(lint|typecheck|audit|test)",
+        pattern: r"^npm\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
         tech_stack: TechStack::Npm,
         subcommand_template: "run {2}",
         prefixes: &["npm"],
@@ -337,14 +351,14 @@ pub const RULES: &[CommandRule] = &[
     },
     CommandRule {
         // Generic: pnpm [any flags/args] [run] <subcommand>
-        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|audit|test|exec\s+tsc)",
+        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|type-check|audit|test|exec\s+tsc)",
         tech_stack: TechStack::Pnpm,
         subcommand_template: "{1}",
         prefixes: &["pnpm"],
         category: "Node.js",
     },
     CommandRule {
-        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|audit|test)",
+        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
         tech_stack: TechStack::Yarn,
         subcommand_template: "run {2}",
         prefixes: &["yarn"],
@@ -446,6 +460,20 @@ pub const RULES: &[CommandRule] = &[
         prefixes: &["rspec", "bundle"],
         category: "Ruby",
     },
+    CommandRule {
+        pattern: r"^(bundle\s+exec\s+)?rake\b\s*(.*)$",
+        tech_stack: TechStack::Rubocop,
+        subcommand_template: "rake {2}",
+        prefixes: &["rake", "bundle"],
+        category: "Ruby",
+    },
+    CommandRule {
+        pattern: r"^(bundle\s+exec\s+)?rails\b\s*(.*)$",
+        tech_stack: TechStack::Rubocop,
+        subcommand_template: "rails {2}",
+        prefixes: &["rails", "bundle"],
+        category: "Ruby",
+    },
     // ============ C++ ============
     CommandRule {
         pattern: r"^cmake\s+(--build\b|-S\b)",
@@ -500,7 +528,7 @@ pub const RULES: &[CommandRule] = &[
         category: "C++",
     },
     CommandRule {
-        pattern: r"^(cl\.exe|msvc)\s+",
+        pattern: r"^(cl\.exe|cl|msvc)\s+",
         tech_stack: TechStack::Msvc,
         subcommand_template: "/Zs",
         prefixes: &["cl", "msvc"],
@@ -580,4 +608,178 @@ pub fn has_matching_rule(cmd: &str) -> bool {
             .map(|re| re.is_match(cmd))
             .unwrap_or(false)
     })
+}
+
+// ---------------------------------------------------------------------------
+// Declarative output-format detection rules
+// ---------------------------------------------------------------------------
+//
+// While `CommandRule` classifies raw shell commands, `FormatDetectionRule`
+// classifies *parser output content*: given a set of output lines, it decides
+// which tool produced them. Previously each parser hardcoded its own marker
+// strings inline; these tables centralize those markers as declarative data so
+// detection patterns are discoverable and tunable in one place. Behaviour is
+// intentionally identical to the prior inline logic.
+
+/// A single output-format detection rule.
+///
+/// A line is considered a match when every marker in `all_of` is present AND
+/// at least one marker in `any_of` is present. An empty `any_of` list means no
+/// positive requirement from that set; an empty `all_of` is always satisfied.
+#[derive(Debug, Clone, Copy)]
+pub struct FormatDetectionRule {
+    /// Stable name of the output format (e.g. `"go-test"`).
+    pub format: &'static str,
+    /// Markers of which at least one must appear in the line (OR).
+    pub any_of: &'static [&'static str],
+    /// Markers that must all appear in the line (AND).
+    pub all_of: &'static [&'static str],
+    /// When true, an `any_of` marker must appear inside a parenthesized token
+    /// (e.g. golangci-lint emits linter names as `(errcheck)`).
+    #[allow(dead_code)]
+    pub parenthesized: bool,
+}
+
+/// Test whether a single trimmed line matches a format detection rule.
+fn line_matches_rule(line: &str, rule: &FormatDetectionRule) -> bool {
+    let any_hit = if rule.any_of.is_empty() {
+        true
+    } else if rule.parenthesized {
+        // Extract the last parenthesized token, mirroring the original parser.
+        match (line.rfind('('), line.rfind(')')) {
+            (Some(open), Some(close)) if open < close => {
+                let token = &line[open + 1..close];
+                rule.any_of.iter().any(|m| token.contains(m))
+            }
+            _ => false,
+        }
+    } else {
+        rule.any_of.iter().any(|m| line.contains(m))
+    };
+    let all_hit = rule.all_of.iter().all(|m| line.contains(m));
+    any_hit && all_hit
+}
+
+/// Detect an output format by scanning lines against an ordered rule table.
+///
+/// Rules are evaluated in order; the first line/rule match wins. This mirrors
+/// the previous inline "return on first recognizable line" behaviour.
+pub fn detect_format<'a>(
+    lines: &[&str],
+    rules: &'a [FormatDetectionRule],
+) -> Option<&'a str> {
+    for line in lines {
+        let trimmed = line.trim();
+        if trimmed.is_empty() {
+            continue;
+        }
+        for rule in rules {
+            if line_matches_rule(trimmed, rule) {
+                return Some(rule.format);
+            }
+        }
+    }
+    None
+}
+
+/// Go output-format detection rules, in priority order.
+///
+/// `go test` markers are checked first because they are the most specific,
+/// followed by `go vet`, `go build`, and golangci-lint linter names.
+pub const GO_FORMAT_RULES: &[FormatDetectionRule] = &[
+    FormatDetectionRule {
+        format: "go-test",
+        any_of: &["=== RUN", "--- PASS", "--- FAIL", "--- SKIP"],
+        all_of: &[],
+        parenthesized: false,
+    },
+    FormatDetectionRule {
+        format: "go-vet",
+        any_of: &["Printf format"],
+        all_of: &[],
+        parenthesized: false,
+    },
+    FormatDetectionRule {
+        format: "go-vet",
+        any_of: &[],
+        all_of: &["return value", "is not checked"],
+        parenthesized: false,
+    },
+    FormatDetectionRule {
+        format: "go-build",
+        any_of: &[
+            "undefined:",
+            "cannot use",
+            "not declared",
+            "declared but not used",
+        ],
+        all_of: &[],
+        parenthesized: false,
+    },
+    FormatDetectionRule {
+        format: "golangci-lint",
+        any_of: &[
+            "errcheck",
+            "gosimple",
+            "govet",
+            "ineffassign",
+            "staticcheck",
+            "unused",
+            "deadcode",
+            "gofmt",
+        ],
+        all_of: &[],
+        parenthesized: true,
+    },
+];
+
+/// Cargo nextest output-format detection rules.
+pub const CARGO_FORMAT_RULES: &[FormatDetectionRule] = &[
+    FormatDetectionRule {
+        format: "cargo-nextest",
+        any_of: &["PASS [", "FAIL ["],
+        all_of: &[],
+        parenthesized: false,
+    },
+];
+
+#[cfg(test)]
+mod format_detection_tests {
+    use super::*;
+
+    #[test]
+    fn test_detect_go_test_format() {
+        let lines = ["=== RUN   TestFoo", "--- PASS: TestFoo (0.00s)"];
+        assert_eq!(detect_format(&lines, GO_FORMAT_RULES), Some("go-test"));
+    }
+
+    #[test]
+    fn test_detect_go_vet_and_format() {
+        let lines = ["main.go:1:2: return value from foo is not checked"];
+        assert_eq!(detect_format(&lines, GO_FORMAT_RULES), Some("go-vet"));
+    }
+
+    #[test]
+    fn test_detect_golangci_lint_format() {
+        let lines = ["main.go:1:2: (errcheck) unchecked error"];
+        assert_eq!(
+            detect_format(&lines, GO_FORMAT_RULES),
+            Some("golangci-lint")
+        );
+    }
+
+    #[test]
+    fn test_detect_cargo_nextest_format() {
+        let lines = ["PASS [   0.001s] mycrate::tests test_foo"];
+        assert_eq!(
+            detect_format(&lines, CARGO_FORMAT_RULES),
+            Some("cargo-nextest")
+        );
+    }
+
+    #[test]
+    fn test_detect_format_no_match() {
+        let lines = ["some unrelated output"];
+        assert_eq!(detect_format(&lines, GO_FORMAT_RULES), None);
+    }
 }

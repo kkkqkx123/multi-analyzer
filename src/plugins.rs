@@ -18,6 +18,10 @@ pub fn create_registry() -> PluginRegistry {
 
     // Register Cargo Analyzer
     registry.register(Box::new(cargo::CargoAnalyzer::new()));
+    // Register the Nextest analyzer instance (shares Cargo parsing/logic but
+    // resolves under TechStack::Nextest so direct `analyzer cargo-nextest ...`
+    // invocations are fully supported).
+    registry.register(Box::new(cargo::CargoAnalyzer::nextest()));
 
     // Register NPM Analyzer
     registry.register(Box::new(npm::NpmAnalyzer::npm()));

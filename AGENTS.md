@@ -2,46 +2,92 @@
 
 ## Overview
 
-A multilingual build tool error analyzer with a plugin-based architecture, supporting technology stacks such as Cargo, NPM, and Mypy.
+A multilingual build tool error analyzer with a plugin-based architecture. It
+classifies raw shell commands, executes the matching build/lint/test tool, parses
+its output, and produces filtered reports. Eight language ecosystems are
+supported through 24 registered analyzer instances.
 
 ## Core Architecture
 
 ```
-CLI Entry → Core Module → Plugin Module
+CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
+                       ↓
+              Discover Engine (rules + config fallback)
 ```
 
 ### Core Module (core/)
 
 | Component          | Responsibility                                            |
 | ------------------ | --------------------------------------------------------- |
-| `types.rs`         | Common data types (e.g., Issue, Location, AnalysisResult) |
+| `types.rs`         | Common data types (Issue, Location, AnalysisResult, AnalyzeOptions, TechStack) |
 | `parser.rs`        | Output parsing interface                                  |
-| `analyzer.rs`      | Unified analyzer interface                                |
-| `reporter/*`       | Report generation (Markdown/JSON/Text/HTML)               |
+| `analyzer.rs`      | Unified analyzer interface and `PluginRegistry`           |
+| `reporter/*`       | Report generation (Markdown/JSON/Text/HTML/Raw/Raw-JSON)  |
 | `command.rs`       | Command construction and execution                        |
 | `base_analyzer.rs` | Generic analyzer implementation                           |
+| `stream.rs`        | Streaming execution and `PostProcessLineFilter`           |
+| `tracking.rs`      | Per-run timing / success-rate statistics                  |
+| `utils.rs`         | `OutputPostProcessor` (filtering, truncation, path/URL compression) |
+
+### Discover Module (discover/)
+
+| Component   | Responsibility                                              |
+| ----------- | ----------------------------------------------------------- |
+| `rules.rs`  | Static command classification rule table (`RULES`, `RULE_SETS`) |
+| `lexer.rs`  | Shell tokenization and operator splitting                   |
+| `registry.rs` | `classify_command[_with_config]`, `rewrite_command[_with_config]` |
+
+### Config Module (config/)
+
+| Component        | Responsibility                                            |
+| ---------------- | --------------------------------------------------------- |
+| `global.rs`      | `AppConfig` (report/filter/commands/alias/tech_stacks/tee) + alias expansion |
+| `loader.rs`      | Layered load: global → binary-dir → project → env          |
+| `env_loader.rs`  | `ANALYZER_*` environment variable overrides                |
+| `validator.rs`   | Semantic validation (regexes, tech-stack refs, exec)       |
+| `project.rs`     | Project-level partial config discovery                     |
+| `modules/*`      | Config section definitions                                 |
 
 ### Plugin Module (plugins/)
 
-| Plugin | Status      | Supported Commands              |
-| ------ | ----------- | ------------------------------- |
-| Cargo  | Implemented | `check`, `clippy`, `check-test` |
-| NPM    | Implemented | `lint`, `type-check`, `audit`   |
-| Mypy   | Implemented | `mypy`, `mypy --strict`         |
+| Ecosystem | Analyzers | Supported tools / subcommands              | Test analysis |
+| --------- | --------- | ------------------------------------------ | ------------- |
+| Rust      | `CargoAnalyzer`, `CargoAnalyzer::nextest()` | `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive` | yes |
+| Node.js   | `npm`, `pnpm`, `yarn` analyzers | `lint`, `typecheck`/`type-check`, `audit`, `test`; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest, Next.js build | yes |
+| Python    | `mypy`, `pytest`, `ruff`, `black`, `ty` | `mypy [--strict]`, `pytest`, `ruff check/format`, `black`, `ty` | pytest |
+| Java      | `MavenAnalyzer`, `GradleAnalyzer` | `compile/test/verify/package`, `compileJava/test/check` | yes |
+| Go        | `GoAnalyzer`, `GolangciLintAnalyzer` | `build/test/vet/fmt`, `gofmt`, `golangci-lint run` | yes |
+| .NET      | `DotnetAnalyzer` | `build`, `test`, `format`                  | yes |
+| Ruby      | `RubyAnalyzer` (RuboCop), `RubyAnalyzer::rspec` | `rubocop`, `rspec`, `rake`, `rails`; parser also handles Minitest | rspec |
+| C++       | `CMake`, `Gcc`, `Clang`, `ClangCheck`, `ClangFormat`, `ClangTidy`, `Iwyu`, `Msvc` | cmake/gcc/g++/clang/clang++/clang-check/clang-format/clang-tidy/include-what-you-use/cl.exe | — |
 
-...
+Notes:
+
+- `TechStack::Nextest` is a first-class stack; a dedicated analyzer instance
+  registered as `Nextest` shares the Cargo parser and command builder.
+- C++ analyzers can run with a default command and no subcommand
+  (`TechStack::allows_default_command()`).
+- All C++/Ruby/Python formatter stacks are registered even where test analysis
+  does not apply.
 
 ## Data Flow
 
 ```
-User Input → CLI Parsing → Plugin Selection → Command Execution → Output Parsing → Filtering & Statistics → Report Generation
+User Input → CLI Parsing (+ alias expansion) → Plugin Selection → Command Execution
+→ Output Parsing → Filtering & Statistics → Report Generation
 ```
+
+For `analyzer run "<raw shell command>"`, the discover engine first classifies
+the command with static rules, falling back to config-defined commands, then
+continues through the same pipeline.
 
 ## Extending with New Plugins
 
 1. Create a directory under `plugins/`
-2. Implement `BuildAnalyzer` and `OutputParser`
-3. Register the plugin in `plugins.rs`
+2. Implement `BuildAnalyzer` (and `TestAnalyzer` if test output is supported)
+3. Implement `OutputParser` (and `TestOutputParser` where applicable)
+4. Register the analyzer in `plugins.rs::create_registry`
+5. Add classification rules in `discover/rules.rs` for `run`/`rewrite`
 
 ## Error Types
 
@@ -49,6 +95,7 @@ User Input → CLI Parsing → Plugin Selection → Command Execution → Output
 - `ParseError` - Parsing error
 - `IoError` - I/O error
 - `NotApplicable` - Analyzer not applicable
+- `Timeout` - Command exceeded its time limit
 
 ## Language
 

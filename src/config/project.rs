@@ -3,7 +3,7 @@ use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 
-use super::modules::{CommandConfig, FilterConfig, ReportConfig, TechStackConfig};
+use super::modules::{CommandConfig, FilterConfig, ReportConfig, TechStackConfig, TeeConfig};
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default)]
 pub struct ProjectAppConfig {
@@ -14,7 +14,11 @@ pub struct ProjectAppConfig {
     #[serde(default)]
     pub commands: Option<HashMap<String, CommandConfig>>,
     #[serde(default)]
+    pub alias: Option<HashMap<String, String>>,
+    #[serde(default)]
     pub tech_stacks: Option<HashMap<String, TechStackConfig>>,
+    #[serde(default)]
+    pub tee: Option<TeeConfig>,
 }
 
 pub struct ProjectConfigPaths;

@@ -29,74 +29,39 @@ impl GoParser {
         }
     }
 
-    /// Auto-detect command type from output content
+    /// Auto-detect command type from output content.
+    ///
+    /// Marker patterns are declared centrally in `discover::rules`
+    /// (`GO_FORMAT_RULES`); gofmt detection stays here because it relies on a
+    /// whole-output line distribution rather than a single-line marker.
     fn detect_command_type(&self, output: &str) -> GoCommandType {
         let lines: Vec<&str> = output.lines().collect();
+
+        match crate::discover::rules::detect_format(
+            &lines,
+            crate::discover::rules::GO_FORMAT_RULES,
+        ) {
+            Some("go-test") => return GoCommandType::Test,
+            Some("go-vet") => return GoCommandType::Vet,
+            Some("go-build") => return GoCommandType::Build,
+            Some("golangci-lint") => return GoCommandType::GolangciLint,
+            _ => {}
+        }
+
+        // gofmt output is a list of .go file paths; detect by majority.
         let mut fmt_file_count = 0usize;
         let mut other_count = 0usize;
-
         for line in &lines {
             let trimmed = line.trim();
             if trimmed.is_empty() {
                 continue;
             }
-
-            // golangci-lint has linter names in parentheses
-            if trimmed.contains('(') && trimmed.contains(')') {
-                if let Some(open_paren) = trimmed.rfind('(') {
-                    if let Some(close_paren) = trimmed.rfind(')') {
-                        let linter_name = &trimmed[open_paren + 1..close_paren];
-                        let known_linters = [
-                            "errcheck",
-                            "gosimple",
-                            "govet",
-                            "ineffassign",
-                            "staticcheck",
-                            "unused",
-                            "deadcode",
-                            "gofmt",
-                        ];
-                        if known_linters.iter().any(|l| linter_name.contains(l)) {
-                            return GoCommandType::GolangciLint;
-                        }
-                    }
-                }
-            }
-
-            // go test has specific test output markers
-            if trimmed.starts_with("=== RUN")
-                || trimmed.starts_with("--- PASS")
-                || trimmed.starts_with("--- FAIL")
-                || trimmed.starts_with("--- SKIP")
-            {
-                return GoCommandType::Test;
-            }
-
-            // go vet typically has these patterns (but not compiler errors)
-            if trimmed.contains("Printf format")
-                || (trimmed.contains("return value") && trimmed.contains("is not checked"))
-            {
-                return GoCommandType::Vet;
-            }
-
-            // go build errors have specific keywords
-            if trimmed.contains("undefined:")
-                || trimmed.contains("cannot use")
-                || trimmed.contains("not declared")
-                || trimmed.contains("declared but not used")
-            {
-                return GoCommandType::Build;
-            }
-
-            // go fmt / gofmt output: file paths with .go extension
             if trimmed.ends_with(".go") && !trimmed.contains(':') {
                 fmt_file_count += 1;
             } else {
                 other_count += 1;
             }
         }
-
-        // If most lines are .go file paths, it's go fmt output
         if fmt_file_count > 0 && fmt_file_count >= other_count {
             return GoCommandType::GoFmt;
         }

@@ -20,6 +20,9 @@ pub struct AppConfig {
     pub filter: FilterConfig,
     #[serde(default)]
     pub commands: HashMap<String, CommandConfig>,
+    /// Short aliases expanded before parsing, e.g. `check = "cargo check"`.
+    #[serde(default)]
+    pub alias: HashMap<String, String>,
     #[serde(default)]
     pub tech_stacks: HashMap<String, TechStackConfig>,
     #[serde(default)]
@@ -33,6 +36,7 @@ impl Default for AppConfig {
             report: ReportConfig::default(),
             filter: FilterConfig::default(),
             commands: HashMap::new(),
+            alias: HashMap::new(),
             tech_stacks: HashMap::new(),
             tee: TeeConfig::default(),
         }
@@ -54,6 +58,13 @@ impl AppConfig {
                 }
                 cmds
             },
+            alias: {
+                let mut aliases = self.alias;
+                if let Some(project_aliases) = &project.alias {
+                    aliases.extend(project_aliases.iter().map(|(k, v)| (k.clone(), v.clone())));
+                }
+                aliases
+            },
             tech_stacks: {
                 let mut stacks = self.tech_stacks;
                 if let Some(project_stacks) = &project.tech_stacks {
@@ -61,7 +72,7 @@ impl AppConfig {
                 }
                 stacks
             },
-            tee: self.tee,
+            tee: project.tee.clone().unwrap_or(self.tee),
         }
     }
 
@@ -131,6 +142,42 @@ impl AppConfig {
             .scripts
             .get(script)
             .cloned()
+    }
+
+    /// Expand a leading alias into its configured command string.
+    ///
+    /// Expects a full argv where `args[0]` is the program name. If the first
+    /// user token (`args[1]`) matches an alias key (e.g. `check = "cargo
+    /// check"`), it is replaced by the configured tokens, preserving the
+    /// program name and the rest of the arguments. A recursion guard prevents
+    /// alias cycles.
+    pub fn expand_alias(&self, args: &[String]) -> Vec<String> {
+        if args.is_empty() {
+            return args.to_vec();
+        }
+        let mut result = vec![args[0].clone()];
+        if args.len() > 1 {
+            result.extend(self.expand_tokens(&args[1..], 0));
+        }
+        result
+    }
+
+    fn expand_tokens(&self, tokens: &[String], depth: usize) -> Vec<String> {
+        const MAX_ALIAS_DEPTH: usize = 8;
+        if depth >= MAX_ALIAS_DEPTH || tokens.is_empty() {
+            return tokens.to_vec();
+        }
+        match self.alias.get(&tokens[0]) {
+            Some(target) => {
+                let mut expansion: Vec<String> = target
+                    .split_whitespace()
+                    .map(|s| s.to_string())
+                    .collect();
+                expansion.extend_from_slice(&tokens[1..]);
+                self.expand_tokens(&expansion, depth + 1)
+            }
+            None => tokens.to_vec(),
+        }
     }
 
     /// Return the declared test framework for a given tech stack.
@@ -318,5 +365,34 @@ mod tests {
     fn test_test_framework_for_unknown_stack() {
         let config = AppConfig::default();
         assert_eq!(config.test_framework_for("unknown"), None);
+    }
+
+    // ── alias expansion ────────────────────────────────────────────
+
+    #[test]
+    fn test_expand_alias_basic() {
+        let mut config = AppConfig::default();
+        config.alias.insert("check".to_string(), "cargo check".to_string());
+        let args = vec!["analyzer".to_string(), "check".to_string(), "--workspace".to_string()];
+        let expanded = config.expand_alias(&args);
+        assert_eq!(expanded, vec!["analyzer", "cargo", "check", "--workspace"]);
+    }
+
+    #[test]
+    fn test_expand_alias_no_match() {
+        let config = AppConfig::default();
+        let args = vec!["analyzer".to_string(), "cargo".to_string(), "check".to_string()];
+        assert_eq!(config.expand_alias(&args), args);
+    }
+
+    #[test]
+    fn test_expand_alias_cycle_guard() {
+        let mut config = AppConfig::default();
+        config.alias.insert("a".to_string(), "b".to_string());
+        config.alias.insert("b".to_string(), "a".to_string());
+        let args = vec!["a".to_string()];
+        // Cycle must terminate at the recursion cap without infinite loop.
+        let expanded = config.expand_alias(&args);
+        assert!(expanded.len() <= 8);
     }
 }

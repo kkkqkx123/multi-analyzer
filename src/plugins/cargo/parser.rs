@@ -7,10 +7,17 @@ use crate::core::{
 };
 
 /// Auto-detect whether the output is from cargo nextest.
+///
+/// Marker strings come from the declarative `CARGO_FORMAT_RULES` table in
+/// `discover::rules`; the prefix-matching semantics are kept unchanged.
 fn is_nextest_output(lines: &[&str]) -> bool {
+    let markers = crate::discover::rules::CARGO_FORMAT_RULES
+        .first()
+        .map(|rule| rule.any_of)
+        .unwrap_or(&[]);
     for line in lines.iter().take(20) {
         let trimmed = line.trim();
-        if trimmed.starts_with("PASS [") || trimmed.starts_with("FAIL [") {
+        if markers.iter().any(|marker| trimmed.starts_with(marker)) {
             return true;
         }
     }

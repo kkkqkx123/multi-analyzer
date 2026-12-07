@@ -39,6 +39,59 @@ pub fn truncate(s: &str, max_len: usize) -> String {
     }
 }
 
+/// Shorten long absolute paths in text while keeping the last `keep_segments`
+/// path components. Only paths with more than `keep_segments` components are
+/// shortened, so short/relative paths are left untouched.
+///
+/// Example with `keep_segments = 2`:
+///   `/home/user/project/src/core/analyzer.rs` -> `.../core/analyzer.rs`
+pub fn shorten_paths(text: &str, keep_segments: usize) -> String {
+    if keep_segments == 0 {
+        return text.to_string();
+    }
+    static ABS_PATH_RE: OnceLock<Regex> = OnceLock::new();
+    let re = ABS_PATH_RE.get_or_init(|| {
+        // Group 1: optional leading delimiter; group 2: an absolute POSIX or
+        // Windows-drive path up to a whitespace/quote delimiter.
+        Regex::new(r#"(^|[\s"'(=])(/(?:[^\s"'()<>]+/)*[^\s"'()<>]+|[A-Za-z]:\\(?:[^\s"'()<>]+\\)*[^\s"'()<>]+)"#)
+            .unwrap()
+    });
+    re.replace_all(text, |caps: &regex::Captures| {
+        let prefix = caps.get(1).map(|m| m.as_str()).unwrap_or("");
+        let path = caps.get(2).map(|m| m.as_str()).unwrap_or("");
+        let normalized = path.replace('\\', "/");
+        let parts: Vec<&str> = normalized.split('/').filter(|p| !p.is_empty()).collect();
+        if parts.len() <= keep_segments {
+            return caps.get(0).unwrap().as_str().to_string();
+        }
+        let kept = parts[parts.len() - keep_segments..].join("/");
+        format!("{prefix}.../{kept}")
+    })
+    .to_string()
+}
+
+/// Shorten long URLs in text to `scheme://host/.../<last-segment>` when the
+/// path has more than one component. Query strings and fragments are dropped.
+pub fn shorten_urls(text: &str) -> String {
+    static URL_RE: OnceLock<Regex> = OnceLock::new();
+    let re = URL_RE.get_or_init(|| {
+        Regex::new(r#"https?://[^\s"'()<>]+"#).unwrap()
+    });
+    re.replace_all(text, |caps: &regex::Captures| {
+        let url = caps.get(0).unwrap().as_str();
+        let without_query = url.split(['?', '#']).next().unwrap_or(url);
+        let rest = without_query.split_once("://").map(|(_, r)| r).unwrap_or(without_query);
+        let mut segs = rest.split('/').filter(|s| !s.is_empty());
+        let host = segs.next().unwrap_or("");
+        let tail: Vec<&str> = segs.collect();
+        if tail.len() <= 1 {
+            return without_query.to_string();
+        }
+        format!("{host}/.../{}", tail[tail.len() - 1])
+    })
+    .to_string()
+}
+
 /// Filter out lines matching any of the given regex patterns (noise line stripping).
 pub fn filter_noise_lines(output: &str, patterns: &[String]) -> String {
     if patterns.is_empty() {
@@ -189,6 +242,9 @@ pub struct OutputPostProcessor {
     pub noise_patterns: Vec<String>,
     pub keep_patterns: Vec<String>,
     pub on_empty_message: Option<String>,
+    /// Optional path/URL compression. `None` disables path shortening.
+    pub path_keep_segments: Option<usize>,
+    pub shorten_url_paths: bool,
     compiled_replace: OnceLock<Vec<(Regex, String)>>,
     compiled_noise: OnceLock<Vec<Regex>>,
     compiled_keep: OnceLock<Vec<Regex>>,
@@ -206,6 +262,8 @@ impl OutputPostProcessor {
             noise_patterns: Vec::new(),
             keep_patterns: Vec::new(),
             on_empty_message: None,
+            path_keep_segments: None,
+            shorten_url_paths: false,
             compiled_replace: OnceLock::new(),
             compiled_noise: OnceLock::new(),
             compiled_keep: OnceLock::new(),
@@ -257,12 +315,30 @@ impl OutputPostProcessor {
         self
     }
 
+    /// Enable absolute-path compression, keeping the last `keep_segments`.
+    pub fn with_path_compression(mut self, keep_segments: usize) -> Self {
+        self.path_keep_segments = Some(keep_segments);
+        self
+    }
+
+    /// Enable URL compression (`scheme://host/.../last`).
+    pub fn with_url_compression(mut self, enabled: bool) -> Self {
+        self.shorten_url_paths = enabled;
+        self
+    }
+
     /// Build from AnalyzeOptions, without short-circuit / on-empty rules
     /// (those come from the filter config layer).
     pub fn from_options(options: &crate::core::types::AnalyzeOptions) -> Self {
         Self {
             strip_ansi: options.strip_ansi,
             strip_tui_frames: options.strip_tui_frames,
+            path_keep_segments: if options.path_keep_segments > 0 {
+                Some(options.path_keep_segments)
+            } else {
+                None
+            },
+            shorten_url_paths: options.shorten_urls,
             replace_patterns: Vec::new(),
             short_circuits: Vec::new(),
             max_lines: if options.max_output_lines > 0 {
@@ -315,6 +391,8 @@ impl OutputPostProcessor {
                 override_proc.keep_patterns
             },
             on_empty_message: override_proc.on_empty_message.or(base.on_empty_message),
+            path_keep_segments: override_proc.path_keep_segments.or(base.path_keep_segments),
+            shorten_url_paths: base.shorten_url_paths || override_proc.shorten_url_paths,
             compiled_replace: OnceLock::new(),
             compiled_noise: OnceLock::new(),
             compiled_keep: OnceLock::new(),
@@ -371,6 +449,18 @@ impl OutputPostProcessor {
         let mut result = line.to_string();
         for (re, repl) in self.replace_re() {
             result = re.replace_all(&result, repl.as_str()).to_string();
+        }
+        result
+    }
+
+    /// Optional stage: compress absolute paths and URLs in a single line.
+    pub fn process_line_compression(&self, line: &str) -> String {
+        let mut result = line.to_string();
+        if let Some(keep) = self.path_keep_segments {
+            result = shorten_paths(&result, keep);
+        }
+        if self.shorten_url_paths {
+            result = shorten_urls(&result);
         }
         result
     }
@@ -493,6 +583,11 @@ impl OutputPostProcessor {
         // Stage 2: Regex replace
         if !self.replace_patterns.is_empty() {
             result = apply_replace_patterns(&result, &self.replace_patterns);
+        }
+
+        // Stage 2.5: optional path/URL compression
+        if self.path_keep_segments.is_some() || self.shorten_url_paths {
+            result = self.process_line_compression(&result);
         }
 
         // Stage 3: TUI frame/border line removal
@@ -713,5 +808,36 @@ mod tests {
         let output = "Tasks:    1 successful, 1 total\nCached:    0 cached, 1 total\n";
         let result = processor.process(output);
         assert_eq!(result, "turbo: all tasks completed successfully");
+    }
+
+    #[test]
+    fn test_shorten_paths_keeps_last_segments() {
+        let input = "error at /home/user/project/src/core/analyzer.rs:42";
+        let result = shorten_paths(input, 2);
+        assert!(result.contains(".../core/analyzer.rs"));
+        assert!(!result.contains("/home/user/project"));
+    }
+
+    #[test]
+    fn test_shorten_paths_leaves_short_paths() {
+        let input = "error at /src/lib.rs:1";
+        let result = shorten_paths(input, 2);
+        assert_eq!(result, input);
+    }
+
+    #[test]
+    fn test_shorten_urls() {
+        let input = "see https://example.com/docs/guide/intro.html?x=1 for details";
+        let result = shorten_urls(input);
+        assert!(result.contains("example.com/.../intro.html"));
+        assert!(!result.contains("?x=1"));
+    }
+
+    #[test]
+    fn test_processor_path_compression_stage() {
+        let processor = OutputPostProcessor::new().with_path_compression(2);
+        let input = "failed in /very/long/path/to/module/file.rs";
+        let result = processor.process(input);
+        assert!(result.contains(".../module/file.rs"));
     }
 }

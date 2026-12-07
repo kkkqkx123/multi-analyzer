@@ -10,12 +10,27 @@ use super::parser::CargoParser;
 
 pub struct CargoAnalyzer {
     parser: CargoParser,
+    /// The stack exposed by this analyzer instance. The default is `Cargo`;
+    /// `nextest()` builds an instance that registers as `Nextest` so the
+    /// `TechStack::Nextest` variant is fully resolvable through the registry.
+    stack: TechStack,
 }
 
 impl CargoAnalyzer {
     pub fn new() -> Self {
         Self {
             parser: CargoParser::new(),
+            stack: TechStack::Cargo,
+        }
+    }
+
+    /// Build an analyzer instance registered under `TechStack::Nextest`.
+    /// Command construction and parsing are shared with the Cargo analyzer;
+    /// only the advertised stack differs.
+    pub fn nextest() -> Self {
+        Self {
+            parser: CargoParser::new(),
+            stack: TechStack::Nextest,
         }
     }
 
@@ -106,11 +121,14 @@ impl Default for CargoAnalyzer {
 
 impl BuildAnalyzer for CargoAnalyzer {
     fn tech_stack(&self) -> TechStack {
-        TechStack::Cargo
+        self.stack
     }
 
     fn supported_commands(&self) -> Vec<&str> {
-        vec!["cargo", "rust", "cargo-nextest", "nextest"]
+        match self.stack {
+            TechStack::Nextest => vec!["cargo-nextest", "nextest"],
+            _ => vec!["cargo", "rust", "cargo-nextest", "nextest"],
+        }
     }
 
     fn analyze(&self, options: &AnalyzeOptions) -> Result<AnalysisResult, AnalyzerError> {

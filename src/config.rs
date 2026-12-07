@@ -6,6 +6,7 @@ pub mod loader;
 pub mod modules;
 pub mod project;
 pub mod tee_writer;
+pub mod validator;
 
 pub use global::AppConfig;
 pub use loader::ConfigLoader;

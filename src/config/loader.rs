@@ -24,11 +24,21 @@ impl ConfigLoader {
             .unwrap_or_default()
     }
 
-    /// Full load: global + project merge + env vars
+    /// Full load: global -> binary-dir -> project merge -> env vars.
+    ///
+    /// Later layers override earlier ones. The binary-directory layer
+    /// (`<exe_dir>/analyzer.toml`) sits between the user-global config and the
+    /// project config, enabling organization defaults shipped alongside the
+    /// executable to be overridden by a project.
     pub fn load(self) -> AppConfig {
         let mut config = self.load_internal();
 
-        // Try to find and merge project config
+        // Binary-directory config layer (priority between global and project).
+        if let Some(binary_config) = Self::load_binary_dir_config() {
+            config = config.merge_with_project(&binary_config);
+        }
+
+        // Try to find and merge project config (highest file priority)
         if let Ok(cwd) = std::env::current_dir() {
             let project_config = Self::load_project(&cwd);
             config = config.merge_with_project(&project_config);
@@ -36,6 +46,11 @@ impl ConfigLoader {
 
         // Apply environment variable overrides (highest priority among non-CLI)
         env_loader::apply_env_vars(&mut config);
+
+        // Validate semantics after all overrides are applied so warnings reflect
+        // the effective configuration, not an intermediate layer.
+        let report = super::validator::validate(&config);
+        report.warn_all();
 
         config
     }
@@ -65,6 +80,22 @@ impl ConfigLoader {
         }
 
         AppConfig::default()
+    }
+
+    /// Load `<binary_dir>/analyzer.toml` if present.
+    ///
+    /// Uses `ProjectAppConfig` as a partial view so only the sections that are
+    /// explicitly present override the underlying layer.
+    pub fn load_binary_dir_config() -> Option<ProjectAppConfig> {
+        let exe = std::env::current_exe().ok()?;
+        let dir = exe.parent()?;
+        let path = dir.join("analyzer.toml");
+        if !path.exists() {
+            return None;
+        }
+        std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|content| toml::from_str(&content).ok())
     }
 }
 

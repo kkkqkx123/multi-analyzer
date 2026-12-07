@@ -202,6 +202,9 @@ impl LineFilter for PostProcessLineFilter {
         // Stage 2: Regex replace (per-line)
         result = self.processor.process_line_replace(&result);
 
+        // Stage 2.5: optional path/URL compression (per-line)
+        result = self.processor.process_line_compression(&result);
+
         // Stage 4: TUI frame/border detection (per-line)
         result = self.processor.process_line_tui(&result)?;
 

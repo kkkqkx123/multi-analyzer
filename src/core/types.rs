@@ -629,6 +629,10 @@ pub struct AnalyzeOptions {
     pub max_line_length: usize,
     pub strip_ansi: bool,
     pub strip_tui_frames: bool,
+    /// When > 0, shorten absolute paths in output to the last N segments.
+    pub path_keep_segments: usize,
+    /// Shorten long URLs in output.
+    pub shorten_urls: bool,
     pub output_file: Option<String>,
     /// Output to stdout only, do not write to file
     pub stdout_only: bool,
@@ -715,10 +719,13 @@ impl AnalyzeOptions {
             },
             strip_ansi: config.filter.strip_ansi,
             strip_tui_frames: config.filter.strip_tui_frames,
+            path_keep_segments: config.filter.path_keep_segments,
+            shorten_urls: config.filter.shorten_urls,
             max_output_lines: config.filter.max_lines,
             max_line_length: config.filter.max_line_length,
             noise_patterns: config.filter.noise_patterns.clone(),
             keep_patterns: config.filter.keep_patterns.clone(),
+            filter_paths: config.filter.filter_paths.clone(),
             success_short_circuit: config.report.success_short_circuit,
             ..AnalyzeOptions::default()
         };

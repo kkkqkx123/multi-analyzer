@@ -1,25 +1,29 @@
 # Analyzer - Multi-language Build Tool Error Analyzer
 
-A multilingual build tool error analyzer with a plugin-based architecture, supporting technology stacks such as Cargo, NPM, Maven, Gradle, Mypy, Go, Pytest, and C++ (CMake/GCC/Clang/MSVC).
+A multilingual build tool error analyzer with a plugin-based architecture. It
+supports 8 ecosystems through 24 registered analyzer instances: Rust/Cargo,
+Node.js, Python, Java, Go, .NET, Ruby and C/C++.
 
 ## Features
 
 - **Multi-language Support**: Analyze errors from various build tools
-  - Rust/Cargo: `cargo check`, `cargo clippy`, `cargo test`
-  - Python/Mypy: `mypy`, `mypy --strict`
-  - Node.js/NPM: `npm lint`, `npm type-check`, `npm audit`
-  - Java/Maven: `mvn compile`, `mvn test`
-  - Java/Gradle: `gradle compileJava`, `gradle test`
-  - Go: `go build`, `go test`, `go vet`
-  - Python/Pytest: `pytest`
-  - C++/CMake: `cmake configure`, `cmake build`
-  - C++/GCC: `gcc compile`
-  - C++/Clang: `clang compile`
-  - C++/MSVC: `msvc compile`
+  - Rust/Cargo: `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive`
+  - Python: `mypy` (incl. `--strict`), `pytest`, `ruff check/format`, `black`, `ty`
+  - Node.js: `npm`/`pnpm`/`yarn` `lint`, `typecheck` (also `type-check`), `audit`, `test`; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest and Next.js build
+  - Java: Maven `compile/test/verify/package`, Gradle `compileJava/test/check`
+  - Go: `go build/test/vet/fmt`, `gofmt`, `golangci-lint run`
+  - .NET: `dotnet build/test/format`
+  - Ruby: `rubocop`, `rspec`, `rake`, `rails` (parser also handles Minitest)
+  - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`
 - **Plugin-based Architecture**: Easily extendable for new tools
-- **Multiple Report Formats**: Markdown, JSON, HTML
-- **Flexible Filtering**: Filter by warnings or specific file paths
-- **Configuration Support**: `.analyzer.toml` for custom configurations
+- **Command auto-detection**: `analyzer run` classifies raw shell commands via
+  static rules with config-defined command fallback
+- **Command aliases**: expand short aliases (e.g. `cc = "cargo check"`) before parsing
+- **Multiple Report Formats**: Markdown, JSON, HTML, Raw, Raw-JSON
+- **Flexible Filtering**: Filter by warnings, file paths, regex noise patterns,
+  with optional path/URL compression and line truncation
+- **Layered Configuration**: global → binary-dir → project → `ANALYZER_*` env
+  vars → CLI, with load-time semantic validation
 
 ## Installation
 
@@ -101,18 +105,35 @@ Create `.analyzer.toml` in your project root to customize behavior:
 ```toml
 version = "1.0"
 
-[global]
-default_format = "markdown"
-filter_warnings = false
+[report]
+format = "markdown"
+verbosity = "normal"
+success_short_circuit = true
+
+[filter]
+strip_ansi = true
+path_keep_segments = 2   # > 0 shortens absolute paths to last N segments
+shorten_urls = true
+filter_paths = ["src"]
+
+# Short aliases: `analyzer cc` behaves like `analyzer cargo check`
+[alias]
+cc = "cargo check"
 
 [commands.typecheck]
 exec = "npm run typecheck"
 description = "Run TypeScript type checker"
 tech_stacks = ["npm", "pnpm", "yarn"]
 
-[tech_stack.npm]
+[tech_stacks.npm]
 test_framework = "jest"
 ```
+
+Configuration is layered as **global → binary-dir → project → environment
+variables → CLI** (later layers override earlier ones). The binary-dir layer is
+`<exe_dir>/analyzer.toml`, allowing organization defaults to ship alongside the
+binary. Config is semantically validated at load time; problems are reported as
+warnings on stderr.
 
 ## Report Output
 
@@ -133,35 +154,44 @@ Reports include:
 ## Architecture
 
 ```
-CLI Entry → Core Module → Plugin Module
+CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
+                       ↓
+              Discover Engine (rules + config fallback)
 ```
 
 ### Core Module (core/)
 
 | Component          | Description                                         |
 | ------------------ | --------------------------------------------------- |
-| `types.rs`         | Common data types (Issue, Location, AnalysisResult) |
+| `types.rs`         | Common data types (Issue, Location, AnalysisResult, TechStack) |
 | `parser.rs`        | Output parsing interface                            |
-| `analyzer.rs`      | Unified analyzer interface                          |
-| `reporter/*`       | Report generation (Markdown/JSON/HTML)              |
+| `analyzer.rs`      | Unified analyzer interface and `PluginRegistry`     |
+| `reporter/*`       | Report generation (Markdown/JSON/HTML/Raw/Raw-JSON) |
 | `command.rs`       | Command construction and execution                  |
-| `base_analyzer.rs` | Generic analyzer implementation                     |
+| `stream.rs`        | Streaming execution and line filtering              |
+| `tracking.rs`      | Per-run timing / success-rate statistics            |
+| `utils.rs`         | `OutputPostProcessor` (filtering, truncation, path/URL compression) |
+
+### Discover Module (discover/)
+
+| Component    | Description                                           |
+| ------------ | ----------------------------------------------------- |
+| `rules.rs`   | Static command classification rules                   |
+| `lexer.rs`   | Shell tokenization and operator splitting             |
+| `registry.rs`| `classify_command` / `rewrite_command` (+ config fallback) |
 
 ### Plugin Module (plugins/)
 
-| Plugin    | Description                                      |
-| --------- | ------------------------------------------------ |
-| Cargo     | Rust/Cargo build analyzer                        |
-| Mypy      | Python type checker analyzer                     |
-| Pytest    | Python test framework analyzer                   |
-| NPM       | Node.js package manager analyzer (npm/pnpm/yarn) |
-| Maven     | Java Maven build analyzer                        |
-| Gradle    | Java Gradle build analyzer                       |
-| Go        | Go build and test analyzer                       |
-| C++/CMake | C++ CMake build analyzer                         |
-| C++/GCC   | C++ GCC compiler analyzer                        |
-| C++/Clang | C++ Clang compiler analyzer                      |
-| C++/MSVC  | C++ MSVC compiler analyzer                       |
+| Ecosystem | Analyzers |
+| --------- | --------- |
+| Rust      | Cargo, Cargo(nextest) |
+| Node.js   | npm, pnpm, yarn |
+| Python    | mypy, pytest, ruff, black, ty |
+| Java      | Maven, Gradle |
+| Go        | go, golangci-lint |
+| .NET      | dotnet |
+| Ruby      | RuboCop, RSpec |
+| C/C++     | CMake, GCC, Clang, ClangCheck, ClangFormat, ClangTidy, Iwyu, MSVC |
 
 ## Use Cases
 

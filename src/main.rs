@@ -57,6 +57,18 @@ fn main() {
         return;
     }
 
+    // Expand configured aliases (e.g. `check = "cargo check"`) for direct mode.
+    // `run` handles aliases on its own via the discover engine, so skip it here.
+    let args = if args[1] == "run" {
+        args
+    } else {
+        config.expand_alias(&args)
+    };
+
+    // The supportability check below operates on the effective first token,
+    // which may differ from `original_first` after alias expansion.
+    let effective_first = args.get(1).cloned().unwrap_or_else(|| original_first.clone());
+
     let args = if args[1] == "run" {
         match resolve_run_args(&args, &config) {
             Some(resolved) => resolved,
@@ -71,16 +83,16 @@ fn main() {
     // An unknown first token (neither a known subcommand nor a valid tech
     // stack, and not a global flag) is reported as "subcommand not supported"
     // with exit code 2, per the reference documentation.
-    if !original_first.starts_with('-')
+    if !effective_first.starts_with('-')
         && !matches!(
-            original_first.as_str(),
+            effective_first.as_str(),
             "run" | "rewrite" | "config" | "stats"
         )
-        && original_first.parse::<TechStack>().is_err()
+        && effective_first.parse::<TechStack>().is_err()
     {
         eprintln!(
             "Error: unsupported subcommand or tech stack '{}'",
-            original_first
+            effective_first
         );
         eprintln!("Run 'analyzer --help' to see supported subcommands and tech stacks.");
         std::process::exit(2);
@@ -771,10 +783,11 @@ fn analyze_log(
         .unwrap_or_else(|| analyzer.name().to_string());
 
     if !options.verbosity.is_minimal() {
-        eprintln!("Analyzing log file {} ({})...", log_path, command_str);
+        eprintln!("Analyzing log source '{}' ({})...", log_path, command_str);
     }
 
-    core::analyze_log_file(Path::new(log_path), &command_str, analyzer.parser(), options)
+    let source = core::LogSource::from_spec(log_path);
+    core::analyze_log_source(&source, &command_str, analyzer.parser(), options)
 }
 
 /// Generate and emit the report for an analysis result.
@@ -944,6 +957,8 @@ fn show_help() {
     println!("  --format <format>       Report format: markdown, json, html, raw, raw-json (default: markdown)");
     println!("  --no-short-circuit      Disable success short-circuit (always show full report)");
     println!("  --max-issues <N>        Limit analysis to the first N issues (default: unlimited)");
+    println!("  --log-file <source>     Analyze an existing log instead of executing the command.");
+    println!("                          <source> may be a path, '-' for stdin, or 'env:VAR'");
     println!();
     println!("Examples:");
     println!("  analyzer cargo \"check\"");

@@ -1,21 +1,18 @@
 # Analyzer - 多语言构建工具错误分析器
 
-一款支持多种技术栈的多语言构建工具错误分析器，采用插件化架构，支持 Cargo、NPM、Maven、Gradle、Mypy、Go、Pytest 和 C++ (CMake/GCC/Clang/MSVC) 等工具。
+一款支持多种技术栈的多语言构建工具错误分析器，采用插件化架构，覆盖 8 大生态、24 个已注册分析器：Rust/Cargo、Node.js、Python、Java、Go、.NET、Ruby 和 C/C++。
 
 ## 功能特性
 
 - **多语言支持**：分析来自各种构建工具的错误
-  - Rust/Cargo: `cargo check`、`cargo clippy`、`cargo test`
-  - Python/Mypy: `mypy`、`mypy --strict`
-  - Node.js/NPM: `npm lint`、`npm type-check`、`npm audit`
-  - Java/Maven: `mvn compile`、`mvn test`
-  - Java/Gradle: `gradle compileJava`、`gradle test`
-  - Go: `go build`、`go test`、`go vet`
-  - Python/Pytest: `pytest`
-  - C++/CMake: `cmake configure`、`cmake build`
-  - C++/GCC: `gcc compile`
-  - C++/Clang: `clang compile`
-  - C++/MSVC: `msvc compile`
+  - Rust/Cargo: `check`、`clippy`、`build`、`fmt`、`test`、`nextest run/list/archive`
+  - Python: `mypy`（含 `--strict`）、`pytest`、`ruff check/format`、`black`、`ty`
+  - Node.js: `npm`/`pnpm`/`yarn` 的 `lint`、`typecheck`（也接受 `type-check`）、`audit`、`test`；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest、Next.js build 输出
+  - Java: Maven `compile/test/verify/package`、Gradle `compileJava/test/check`
+  - Go: `go build/test/vet/fmt`、`gofmt`、`golangci-lint run`
+  - .NET: `dotnet build/test/format`
+  - Ruby: `rubocop`、`rspec`、`rake`、`rails`（解析器还支持 Minitest）
+  - C/C++: `cmake`、`gcc`/`g++`、`clang`/`clang++`、`clang-check`、`clang-format`、`clang-tidy`、`include-what-you-use`、`msvc`/`cl`
 - **插件化架构**：可轻松扩展支持新工具
 - **命令自动识别**：`analyzer run` 直接运行原始 shell 命令，自动识别技术栈
 - **命令预览**：`analyzer rewrite` 预览命令转换结果，不执行分析
@@ -146,6 +143,19 @@ analyzer rewrite "npm run lint"
 - `--stdout`：将报告输出到标准输出而非写入文件
 - `--log-file <path>`：分析已存在的构建日志文件（如 `/tmp/zlm_build_warn.log`），不执行任何命令；需与 `<tech-stack> <subcommand>` 一起使用，subcommand 用于匹配命令级过滤规则（如 turbo.toml）
 
+### 环境变量
+
+除配置文件外，可用以下 `ANALYZER_*` 环境变量覆盖配置（优先级高于配置文件、低于 CLI）：
+
+| 变量 | 作用 |
+| ---- | ---- |
+| `ANALYZER_FORMAT` / `ANALYZER_VERBOSITY` / `ANALYZER_VERBOSE` | 报告格式与详细级别 |
+| `ANALYZER_STRIP_ANSI` / `ANALYZER_MAX_LINES` / `ANALYZER_MAX_LINE_LENGTH` | 输出过滤 |
+| `ANALYZER_FILTER_PATHS` | 逗号分隔的路径过滤列表 |
+| `ANALYZER_SUCCESS_SHORT_CIRCUIT` | 是否启用成功短路输出 |
+| `ANALYZER_TEE` / `ANALYZER_TEE_DIR` / `ANALYZER_TEE_MODE` | Tee 输出保存 |
+| `ANALYZER_MAX_FILES` / `ANALYZER_MAX_FILE_SIZE` | Tee 文件数量与大小上限 |
+
 ### 报告格式
 
 | 格式       | 说明                                       | 文件扩展名 |
@@ -179,14 +189,27 @@ version = "1.0"
 default_format = "markdown"
 filter_warnings = false
 
+# 命令别名：analyzer cc 等价于 analyzer cargo check
+[alias]
+cc = "cargo check"
+
 [commands.type-check]
 exec = "npm run typecheck"
 description = "运行 TypeScript 类型检查器"
 tech_stacks = ["npm", "pnpm", "yarn"]
 
+[filter]
+path_keep_segments = 2   # 大于 0 时，将绝对路径缩短为末 N 段
+shorten_urls = true      # 将长 URL 缩短为 scheme://host/.../末段
+filter_paths = ["src"]   # 按路径前缀过滤问题
+
 [tech_stack.npm]
 test_framework = "jest"
 ```
+
+配置按 **全局 → 二进制目录 → 项目 → 环境变量 → CLI** 的优先级逐层覆盖。
+二进制目录配置层为 `<可执行文件目录>/analyzer.toml`，便于随二进制分发组织级默认配置。
+加载时会进行语义校验（正则合法性、命令引用等），问题以告警形式输出到 stderr。
 
 ## 报告输出
 
@@ -226,19 +249,16 @@ CLI 入口 → 核心模块 → 插件模块
 
 ### 插件模块 (plugins/)
 
-| 插件      | 支持的命令                    |
-| --------- | ----------------------------- |
-| Cargo     | `check`、`clippy`、`test`     |
-| Mypy      | `mypy`、`mypy --strict`       |
-| NPM       | `lint`、`type-check`、`audit` |
-| Maven     | `compile`、`test`             |
-| Gradle    | `compileJava`、`test`         |
-| Go        | `build`、`test`、`vet`        |
-| Pytest    | `pytest`                      |
-| C++/CMake | `configure`、`build`          |
-| C++/GCC   | `compile`                     |
-| C++/Clang | `compile`                     |
-| C++/MSVC  | `compile`                     |
+| 生态 | 分析器 | 支持的工具/命令 |
+| ---- | ------ | --------------- |
+| Rust | Cargo、Cargo(nextest) | `check`、`clippy`、`build`、`fmt`、`test`、`nextest` |
+| Node.js | npm、pnpm、yarn | `lint`、`typecheck`/`type-check`、`audit`、`test`（+ ESLint/tsc/Prettier/Jest/Vitest/next build） |
+| Python | mypy、pytest、ruff、black、ty | `mypy`、`pytest`、`ruff`、`black`、`ty` |
+| Java | Maven、Gradle | `compile/test/verify/package`、`compileJava/test/check` |
+| Go | go、golangci-lint | `build/test/vet/fmt`、`golangci-lint run` |
+| .NET | dotnet | `build`、`test`、`format` |
+| Ruby | RuboCop、RSpec | `rubocop`、`rspec`、`rake`、`rails` |
+| C/C++ | CMake、GCC、Clang、ClangCheck、ClangFormat、ClangTidy、Iwyu、MSVC | 各类编译/静态检查/格式化工具 |
 
 ## 使用场景
 

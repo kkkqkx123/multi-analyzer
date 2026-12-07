@@ -7,16 +7,78 @@
 
 use std::fs;
 use std::io::Read;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use crate::core::analyzer::AnalyzerError;
 use crate::core::parser::OutputParser;
 use crate::core::stream::{parse_and_analyze, resolve_processor};
 use crate::core::types::{AnalysisResult, AnalyzeOptions};
 
-/// Maximum log file size accepted by `read_log_file` (64 MiB).
-/// Larger files are truncated to this size before analysis.
+/// Maximum log size accepted by any `LogSource` (64 MiB).
+/// Larger inputs are truncated to this size before analysis.
 const MAX_LOG_BYTES: u64 = 64 * 1024 * 1024;
+
+/// A source of build-log text.
+///
+/// Abstracts where the log content comes from so log-mode analysis is not
+/// limited to local files. This enables CI / GitHub Actions scenarios such as
+/// piping output via stdin or exporting a step log into an environment variable.
+///
+/// Resolved from the `--log-file` value by [`LogSource::from_spec`]:
+/// - `"-"` → `Stdin`
+/// - `"env:VAR"` → `Env("VAR")`
+/// - any other string → `File(path)`
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum LogSource {
+    /// Read from a local file path.
+    File(PathBuf),
+    /// Read from standard input (e.g. `analyzer ... --log-file - < build.log`).
+    Stdin,
+    /// Read from an environment variable holding the log text.
+    Env(String),
+}
+
+impl LogSource {
+    /// Resolve a `--log-file` specifier into a `LogSource`.
+    pub fn from_spec(spec: &str) -> Self {
+        if spec == "-" {
+            LogSource::Stdin
+        } else if let Some(var) = spec.strip_prefix("env:") {
+            LogSource::Env(var.to_string())
+        } else {
+            LogSource::File(PathBuf::from(spec))
+        }
+    }
+
+    /// Read log text from this source, truncating at `MAX_LOG_BYTES`.
+    pub fn read(&self) -> Result<String, AnalyzerError> {
+        let mut bytes = Vec::new();
+        match self {
+            LogSource::File(path) => {
+                let file = fs::File::open(path)?;
+                let limit = file.metadata()?.len().min(MAX_LOG_BYTES) as usize;
+                bytes.reserve(limit);
+                file.take(MAX_LOG_BYTES).read_to_end(&mut bytes)?;
+            }
+            LogSource::Stdin => {
+                std::io::stdin()
+                    .take(MAX_LOG_BYTES)
+                    .read_to_end(&mut bytes)?;
+            }
+            LogSource::Env(var) => {
+                let value = std::env::var(var).map_err(|_| {
+                    AnalyzerError::IoError(std::io::Error::new(
+                        std::io::ErrorKind::NotFound,
+                        format!("environment variable '{}' is not set", var),
+                    ))
+                })?;
+                bytes.extend_from_slice(value.as_bytes());
+                bytes.truncate(MAX_LOG_BYTES as usize);
+            }
+        }
+        Ok(String::from_utf8_lossy(&bytes).into_owned())
+    }
+}
 
 /// Analyze build-log text captured in memory.
 ///
@@ -40,28 +102,29 @@ pub fn analyze_log_text(
 
 /// Read a build-log file and analyze it.
 ///
-/// The file is read as UTF-8 (with lossy fallback for invalid bytes) and
-/// capped at `MAX_LOG_BYTES` to bound memory usage on huge CI logs.
+/// Backward-compatible entry point; delegates to [`analyze_log_source`] with a
+/// [`LogSource::File`] source.
 pub fn analyze_log_file(
     path: &Path,
     command_str: &str,
     parser: &dyn OutputParser,
     options: &AnalyzeOptions,
 ) -> Result<AnalysisResult, AnalyzerError> {
-    let raw = read_log_file(path)?;
-    analyze_log_text(&raw, command_str, parser, options)
+    analyze_log_source(&LogSource::File(path.to_path_buf()), command_str, parser, options)
 }
 
-/// Read a log file into a string, truncating at `MAX_LOG_BYTES`.
-fn read_log_file(path: &Path) -> Result<String, AnalyzerError> {
-    let file = fs::File::open(path)?;
-    let meta = file.metadata()?;
-    let limit = meta.len().min(MAX_LOG_BYTES) as usize;
-
-    let mut bytes = Vec::with_capacity(limit);
-    file.take(MAX_LOG_BYTES).read_to_end(&mut bytes)?;
-
-    Ok(String::from_utf8_lossy(&bytes).into_owned())
+/// Read build-log text from an arbitrary [`LogSource`] and analyze it.
+///
+/// The source is read as UTF-8 (with lossy fallback for invalid bytes) and
+/// capped at `MAX_LOG_BYTES` to bound memory usage on huge CI logs.
+pub fn analyze_log_source(
+    source: &LogSource,
+    command_str: &str,
+    parser: &dyn OutputParser,
+    options: &AnalyzeOptions,
+) -> Result<AnalysisResult, AnalyzerError> {
+    let raw = source.read()?;
+    analyze_log_text(&raw, command_str, parser, options)
 }
 
 #[cfg(test)]
@@ -207,5 +270,55 @@ mod tests {
         )
         .unwrap_err();
         assert!(matches!(err, AnalyzerError::IoError(_)));
+    }
+
+    #[test]
+    fn test_log_source_from_spec() {
+        assert_eq!(LogSource::from_spec("-"), LogSource::Stdin);
+        assert_eq!(
+            LogSource::from_spec("env:BUILD_LOG"),
+            LogSource::Env("BUILD_LOG".to_string())
+        );
+        assert_eq!(
+            LogSource::from_spec("/tmp/build.log"),
+            LogSource::File(PathBuf::from("/tmp/build.log"))
+        );
+    }
+
+    #[test]
+    fn test_log_source_file_read() {
+        let text = LogSource::File(PathBuf::from("tests/data/raw_output/gcc_warnings.txt"))
+            .read()
+            .unwrap();
+        assert!(text.contains("warning:"));
+    }
+
+    #[test]
+    fn test_log_source_env_read_and_truncate() {
+        std::env::set_var("ANALYZER_TEST_LOG", "line1\nline2\n");
+        let text = LogSource::Env("ANALYZER_TEST_LOG".to_string()).read().unwrap();
+        assert_eq!(text, "line1\nline2\n");
+        std::env::remove_var("ANALYZER_TEST_LOG");
+    }
+
+    #[test]
+    fn test_log_source_env_missing_is_error() {
+        std::env::remove_var("ANALYZER_TEST_MISSING_LOG");
+        let err = LogSource::Env("ANALYZER_TEST_MISSING_LOG".to_string())
+            .read()
+            .unwrap_err();
+        assert!(matches!(err, AnalyzerError::IoError(_)));
+    }
+
+    #[test]
+    fn test_analyze_log_source_env_end_to_end() {
+        let fixture = gcc_fixture_text();
+        std::env::set_var("ANALYZER_TEST_GCC_LOG", &fixture);
+        let source = LogSource::from_spec("env:ANALYZER_TEST_GCC_LOG");
+        let result =
+            analyze_log_source(&source, "cmake --build build", &CppParser::with_gcc(), &options())
+                .unwrap();
+        assert_eq!(result.total_issues, 1);
+        std::env::remove_var("ANALYZER_TEST_GCC_LOG");
     }
 }
