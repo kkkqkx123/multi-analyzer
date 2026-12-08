@@ -1,0 +1,4 @@
+/workspace/dotnet-e2e/DemoApp/Program.cs(7,31): error WHITESPACE: Fix whitespace formatting. Delete 1 characters. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+/workspace/dotnet-e2e/DemoApp/Program.cs(7,44): error WHITESPACE: Fix whitespace formatting. Delete 1 characters. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+/workspace/dotnet-e2e/DemoApp/Program.cs(7,46): error WHITESPACE: Fix whitespace formatting. Replace 12 characters with '\n\s\s\s\s\s\s\s\s'. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+/workspace/dotnet-e2e/DemoApp/Program.cs(10,26): error WHITESPACE: Fix whitespace formatting. Replace 14 characters with '\n\n\n\s\s\s\s\s\s\s\s'. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]

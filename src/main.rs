@@ -832,6 +832,12 @@ fn emit_report(
 
     // Print summary
     print_summary(&result, options.verbosity);
+
+    // Propagate the underlying command failure so CI can rely on the exit
+    // status (e.g. `dotnet build` / `dotnet format` return non-zero).
+    if result.command_failed {
+        std::process::exit(1);
+    }
 }
 
 fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOptions) {
@@ -849,56 +855,93 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
         std::process::exit(1);
     }
 
-    eprintln!("Running tests for {}...", analyzer.name());
+    let test_parser = match test_analyzer.test_parser() {
+        Some(parser) => parser,
+        None => {
+            eprintln!("Error: Test output parser not available for {}", analyzer.name());
+            std::process::exit(1);
+        }
+    };
 
     // Convert AnalyzeOptions to TestOptions
     let test_options = TestOptions::from(options);
 
-    match test_analyzer.run_tests(&test_options) {
-        Ok(test_output) => {
-            eprintln!("\nTest analysis complete!");
-            eprintln!("Compile issues: {}", test_output.compile_issues.len());
+    // Log mode must never execute the test command: read the captured output
+    // and run it through the test parser instead. This also prevents a
+    // missing/failed command from being reported as "All Passed".
+    let test_output = if let Some(log_path) = &options.log_file {
+        if !options.verbosity.is_minimal() {
+            eprintln!("Analyzing test log source '{}'...", log_path);
+        }
 
-            if let Some(ref summary) = test_output.test_summary {
-                eprintln!(
-                    "Tests: {} total, {} passed, {} failed, {} ignored",
-                    summary.total, summary.passed, summary.failed, summary.ignored
-                );
+        let source = core::LogSource::from_spec(log_path);
+        let raw = match source.read() {
+            Ok(raw) => raw,
+            Err(e) => {
+                eprintln!("Test analysis failed: {}", e);
+                std::process::exit(1);
             }
-
-            // Generate test report
-            let reporter = ReporterFactory::create(options.report_format);
-            let report_options =
-                to_report_options(options, &analyzer.tech_stack(), options.subcommand.as_ref());
-            let report = match reporter
-                .generate_test_report_with_options(&test_output.into(), report_options)
-            {
-                Ok(r) => r,
-                Err(e) => {
-                    eprintln!("Failed to generate report: {}", e);
-                    std::process::exit(1);
-                }
-            };
-
-            if options.stdout_only {
-                // Output to stdout only
-                println!("{}", report);
-            } else {
-                let default_name = format!("test_report.{}", options.report_format.extension());
-                let output_path = options.output_file.as_deref().unwrap_or(&default_name);
-
-                if let Err(e) = reporter.write_to_file(&report, Path::new(output_path)) {
-                    eprintln!("Failed to write report: {}", e);
-                    std::process::exit(1);
-                }
-
-                eprintln!("Test report written to: {}", output_path);
+        };
+        let clean = core::strip_ansi(&raw);
+        let mut parsed = test_parser.parse_test_output(&clean);
+        parsed.exit_code = None;
+        parsed.command_failed = false;
+        parsed
+    } else {
+        eprintln!("Running tests for {}...", analyzer.name());
+        match test_analyzer.run_tests(&test_options) {
+            Ok(output) => output,
+            Err(e) => {
+                eprintln!("Test analysis failed: {}", e);
+                std::process::exit(1);
             }
         }
+    };
+
+    eprintln!("\nTest analysis complete!");
+    eprintln!("Compile issues: {}", test_output.compile_issues.len());
+
+    if let Some(ref summary) = test_output.test_summary {
+        eprintln!(
+            "Tests: {} total, {} passed, {} failed, {} ignored",
+            summary.total, summary.passed, summary.failed, summary.ignored
+        );
+    }
+
+    let test_result: core::TestAnalysisResult = test_output.into();
+
+    // Generate test report
+    let reporter = ReporterFactory::create(options.report_format);
+    let report_options =
+        to_report_options(options, &analyzer.tech_stack(), options.subcommand.as_ref());
+    let report = match reporter
+        .generate_test_report_with_options(&test_result, report_options)
+    {
+        Ok(r) => r,
         Err(e) => {
-            eprintln!("Test analysis failed: {}", e);
+            eprintln!("Failed to generate report: {}", e);
             std::process::exit(1);
         }
+    };
+
+    if options.stdout_only {
+        // Output to stdout only
+        println!("{}", report);
+    } else {
+        let default_name = format!("test_report.{}", options.report_format.extension());
+        let output_path = options.output_file.as_deref().unwrap_or(&default_name);
+
+        if let Err(e) = reporter.write_to_file(&report, Path::new(output_path)) {
+            eprintln!("Failed to write report: {}", e);
+            std::process::exit(1);
+        }
+
+        eprintln!("Test report written to: {}", output_path);
+    }
+
+    // A failing test run or a failed command must be visible to CI.
+    if !test_result.all_passed() {
+        std::process::exit(1);
     }
 }
 

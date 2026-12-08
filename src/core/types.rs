@@ -357,6 +357,10 @@ pub struct TestAnalysisResult {
     pub ignored_tests: Vec<TestCase>,
     /// Availability of test output
     pub has_test_output: bool,
+    /// Exit code of the underlying test command (None when not executed)
+    pub exit_code: Option<i32>,
+    /// Whether the underlying test command exited non-zero
+    pub command_failed: bool,
 }
 
 impl TestAnalysisResult {
@@ -383,6 +387,7 @@ impl TestAnalysisResult {
         self.failed_tests.is_empty()
             && !summary_reports_failure
             && self.compile_result.total_issues == 0
+            && !self.command_failed
     }
 
     /// Number of test cases collected by the parser into the detail lists.
@@ -1307,6 +1312,27 @@ mod types_tests {
 
         assert!(tar.all_passed());
         assert_eq!(tar.total_tests(), 5);
+    }
+
+    #[test]
+    fn test_all_passed_honours_failed_command() {
+        let mut tar = TestAnalysisResult::from_compile_result(AnalysisResult::new());
+        tar.test_summary = Some(TestSummary {
+            total: 1,
+            passed: 1,
+            failed: 0,
+            ignored: 0,
+            measured: 0,
+            filtered: 0,
+            execution_time: None,
+        });
+        assert!(tar.all_passed());
+
+        tar.command_failed = true;
+        assert!(
+            !tar.all_passed(),
+            "a failed test command must never be reported as green"
+        );
     }
 
     #[test]

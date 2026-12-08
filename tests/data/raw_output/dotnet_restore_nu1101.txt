@@ -1,0 +1,3 @@
+  Determining projects to restore...
+/workspace/dotnet-e2e/BadRestore/BadRestore.csproj : error NU1101: Unable to find package This.Package.Does.Not.Exist. No packages exist with this id in source(s): huaweicloud
+  Failed to restore /workspace/dotnet-e2e/BadRestore/BadRestore.csproj (in 1.26 sec).

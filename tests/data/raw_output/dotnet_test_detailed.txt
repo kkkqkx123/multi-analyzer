@@ -1,0 +1,43 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  DemoApp.Tests -> /workspace/dotnet-e2e/DemoApp.Tests/bin/Debug/net10.0/DemoApp.Tests.dll
+Test run for /workspace/dotnet-e2e/DemoApp.Tests/bin/Debug/net10.0/DemoApp.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+/workspace/dotnet-e2e/DemoApp.Tests/bin/Debug/net10.0/DemoApp.Tests.dll
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v3.1.4+50e68bbb8b (64-bit .NET 10.0.15)
+[xUnit.net 00:00:00.08]   Discovering: DemoApp.Tests
+[xUnit.net 00:00:00.13]   Discovered:  DemoApp.Tests
+[xUnit.net 00:00:00.15]   Starting:    DemoApp.Tests
+[xUnit.net 00:00:00.19]     DemoApp.Tests.UnitTest1.Skipped [SKIP]
+[xUnit.net 00:00:00.19]       demo skip
+[xUnit.net 00:00:00.22]     DemoApp.Tests.UnitTest1.Fails [FAIL]
+[xUnit.net 00:00:00.22]       Assert.Equal() Failure: Values differ
+[xUnit.net 00:00:00.22]       Expected: 3
+[xUnit.net 00:00:00.22]       Actual:   2
+[xUnit.net 00:00:00.22]       Stack Trace:
+[xUnit.net 00:00:00.22]         /workspace/dotnet-e2e/DemoApp.Tests/UnitTest1.cs(14,0): at DemoApp.Tests.UnitTest1.Fails()
+[xUnit.net 00:00:00.22]            at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+[xUnit.net 00:00:00.22]            at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+[xUnit.net 00:00:00.23]   Finished:    DemoApp.Tests
+  Skipped DemoApp.Tests.UnitTest1.Skipped [1 ms]
+  Error Message:
+   demo skip
+
+  Passed DemoApp.Tests.UnitTest1.Passes [11 ms]
+  Failed DemoApp.Tests.UnitTest1.Fails [3 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2
+  Stack Trace:
+     at DemoApp.Tests.UnitTest1.Fails() in /workspace/dotnet-e2e/DemoApp.Tests/UnitTest1.cs:line 14
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Test Run Failed.
+Total tests: 3
+     Passed: 1
+     Failed: 1
+    Skipped: 1
+ Total time: 0.9313 Seconds
+VSTEST_ARTIFACTS_DIRECTORY environment variable was not found, falling back to a user-private temporary directory. This is most likely caused by an outdated Microsoft.NET.Test.Sdk package reference in the test project.

@@ -1,0 +1,14 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+/workspace/dotnet-e2e/DemoApp/Program.cs(9,17): warning CS0219: The variable 'unused' is assigned but its value is never used [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+/workspace/dotnet-e2e/DemoApp/Program.cs(17,31): warning CS8602: Dereference of a possibly null reference. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+  DemoApp -> /workspace/dotnet-e2e/DemoApp/bin/Debug/net10.0/DemoApp.dll
+
+Build succeeded.
+
+/workspace/dotnet-e2e/DemoApp/Program.cs(9,17): warning CS0219: The variable 'unused' is assigned but its value is never used [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+/workspace/dotnet-e2e/DemoApp/Program.cs(17,31): warning CS8602: Dereference of a possibly null reference. [/workspace/dotnet-e2e/DemoApp/DemoApp.csproj]
+    2 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:04.01

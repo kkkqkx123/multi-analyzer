@@ -32,9 +32,10 @@ impl DotnetAnalyzer {
             builder = builder.arg(arg);
         }
 
-        // Pass project file if specified via package
+        // `dotnet build` has no `--project` switch; project/solution paths are
+        // positional arguments. `--package` is reused as that positional path.
         for pkg in &options.package {
-            builder = builder.arg("--project").arg(pkg);
+            builder = builder.arg(pkg);
         }
 
         // Configuration (Debug/Release)
@@ -104,9 +105,10 @@ impl TestAnalyzer for DotnetAnalyzer {
             builder = builder.arg(arg);
         }
 
-        // Pass project file if specified
+        // Project/solution paths are positional arguments for `dotnet test`;
+        // there is no `--project` switch.
         if let Some(ref package) = options.package {
-            builder = builder.arg("--project").arg(package);
+            builder = builder.arg(package);
         }
 
         // Add test filter if specified

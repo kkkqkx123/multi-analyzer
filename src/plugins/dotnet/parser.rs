@@ -17,6 +17,62 @@ impl DotnetParser {
         }
     }
 
+    /// Whether a captured path looks like a real source file instead of a
+    /// wrapped test-runner log prefix such as
+    /// `[xUnit.net 00:00:00.22]         /path/File.cs`.
+    fn is_source_path(path: &str) -> bool {
+        let path = path.trim();
+        !path.is_empty()
+            && !path.starts_with('[')
+            && !path.contains("[xUnit.net")
+            && !path.starts_with("at ")
+            && (path.contains('/') || path.contains('\\') || path.contains('.'))
+    }
+
+    /// Strip the trailing duration suffix emitted by `dotnet test` detail
+    /// lines, e.g. `Tests.Foo [12 ms]` -> `Tests.Foo`.
+    fn strip_duration_suffix(name: &str) -> String {
+        let name = name.trim();
+        if let Some(open) = name.rfind(" [") {
+            if let Some(inner) = name[open + 2..].strip_suffix(']') {
+                let parts: Vec<&str> = inner.split_whitespace().collect();
+                if parts.len() == 2
+                    && matches!(parts[1], "ms" | "s" | "m" | "h")
+                    && !parts[0].is_empty()
+                    && parts[0]
+                        .chars()
+                        .all(|c| c.is_ascii_digit() || c == '.')
+                {
+                    return name[..open].trim_end().to_string();
+                }
+            }
+        }
+        name.to_string()
+    }
+
+    /// Remove duplicate diagnostics.
+    ///
+    /// MSBuild prints every compiler warning/error twice (once when it is
+    /// emitted and again in the final build summary). Both copies carry the
+    /// same level, code, location and message, so a stable tuple key collapses
+    /// them without dropping genuinely distinct issues.
+    fn dedup_issues(issues: Vec<Issue>) -> Vec<Issue> {
+        let mut seen = std::collections::HashSet::new();
+        issues
+            .into_iter()
+            .filter(|issue| {
+                seen.insert((
+                    issue.level.clone(),
+                    issue.code.clone(),
+                    issue.location.file_path.clone(),
+                    issue.location.line_number,
+                    issue.location.column_number,
+                    issue.message.clone(),
+                ))
+            })
+            .collect()
+    }
+
     /// Parse MSBuild error format:
     ///   {file}({line},{col}): error|warning {code}: {message} [{project}]
     ///   {file}({line},{col},{end_line},{end_col}): error|warning {code}: {message} [{project}]
@@ -110,6 +166,9 @@ impl DotnetParser {
         }
 
         let file_path = caps.get(1)?.as_str();
+        if !Self::is_source_path(file_path) {
+            return None;
+        }
         let line_num: u32 = caps.get(2)?.as_str().parse().ok()?;
         let col_num: u32 = caps.get(3)?.as_str().parse().ok()?;
 
@@ -150,6 +209,9 @@ impl DotnetParser {
         }
 
         let file_path = caps.get(1)?.as_str();
+        if !Self::is_source_path(file_path) {
+            return None;
+        }
         let line_num: u32 = caps.get(2)?.as_str().parse().ok()?;
         let col_num: u32 = caps.get(3)?.as_str().parse().ok()?;
         let code = kind.to_string();
@@ -229,7 +291,7 @@ impl DotnetParser {
         };
 
         Some(TestCase {
-            name: name.to_string(),
+            name: Self::strip_duration_suffix(name),
             status,
             location: None,
             failure_details: None,
@@ -249,15 +311,90 @@ impl DotnetParser {
         let failed: usize = caps.get(1)?.as_str().parse().ok()?;
         let passed: usize = caps.get(2)?.as_str().parse().ok()?;
         let skipped: usize = caps.get(3)?.as_str().parse().ok()?;
+        let total: usize = caps.get(4)?.as_str().parse().ok()?;
 
         Some(TestSummary {
-            total: passed + failed + skipped,
+            total,
             passed,
             failed,
             ignored: skipped,
             measured: 0,
             filtered: 0,
             execution_time: None,
+        })
+    }
+
+    /// Parse the multi-line summary printed by `dotnet test` with a detailed
+    /// console logger:
+    ///
+    ///   Test Run Failed.
+    ///   Total tests: 3
+    ///        Passed: 1
+    ///        Failed: 1
+    ///       Skipped: 1
+    ///    Total time: 0.9313 Seconds
+    fn parse_detailed_test_summary(&self, lines: &[&str]) -> Option<TestSummary> {
+        let mut total: Option<usize> = None;
+        let mut passed = 0usize;
+        let mut failed = 0usize;
+        let mut skipped = 0usize;
+        let mut execution_time = None;
+        let mut in_summary = false;
+
+        for line in lines {
+            let trimmed = line.trim();
+            if let Some(rest) = trimmed.strip_prefix("Total tests:") {
+                total = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok());
+                in_summary = true;
+                continue;
+            }
+            if !in_summary {
+                continue;
+            }
+
+            if let Some(rest) = trimmed.strip_prefix("Passed:") {
+                passed = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+            } else if let Some(rest) = trimmed.strip_prefix("Failed:") {
+                failed = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+            } else if let Some(rest) = trimmed.strip_prefix("Skipped:") {
+                skipped = rest
+                    .trim()
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse().ok())
+                    .unwrap_or(0);
+            } else if let Some(rest) = trimmed.strip_prefix("Total time:") {
+                let value = rest.trim();
+                let value = value.strip_suffix("Seconds").unwrap_or(value).trim();
+                execution_time = value
+                    .split_whitespace()
+                    .next()
+                    .and_then(|v| v.parse::<f64>().ok());
+            }
+        }
+
+        total.map(|total| TestSummary {
+            total,
+            passed,
+            failed,
+            ignored: skipped,
+            measured: 0,
+            filtered: 0,
+            execution_time,
         })
     }
 }
@@ -274,7 +411,11 @@ impl OutputParser for DotnetParser {
 
         for line in output.lines() {
             let trimmed = line.trim();
-            if trimmed.is_empty() || trimmed.starts_with("Formatted") {
+            if trimmed.is_empty()
+                || trimmed.starts_with("Formatted")
+                || trimmed.starts_with("[xUnit.net")
+                || trimmed.starts_with("Stack Trace:")
+            {
                 continue;
             }
 
@@ -304,7 +445,7 @@ impl OutputParser for DotnetParser {
             }
         }
 
-        ParseResult::Full(issues)
+        ParseResult::Full(Self::dedup_issues(issues))
     }
 }
 
@@ -332,6 +473,12 @@ impl TestOutputParser for DotnetParser {
             if let Some(summary) = self.parse_test_summary_line(line) {
                 result.test_summary = Some(summary);
             }
+        }
+
+        // Detailed console loggers replace the single-line summary with a
+        // multi-line block ("Total tests:" / "Passed:" / ...).
+        if result.test_summary.is_none() {
+            result.test_summary = self.parse_detailed_test_summary(&lines);
         }
 
         result
@@ -543,5 +690,148 @@ Failed to restore /app/App.csproj (in 1.2 sec).
             && matches!(i.level, IssueLevel::Error)));
         assert!(issues.iter().any(|i| i.code.as_deref() == Some("NU1603")
             && matches!(i.level, IssueLevel::Warning)));
+    }
+
+    // ── Real .NET 10 output regression fixtures ──────────────────────
+    //
+    // These fixtures are captured from an actual `dotnet` 10.0.404 run
+    // (build / test / format / restore), not hand-written samples. They cover
+    // the duplicated MSBuild summary lines, the detailed console-logger
+    // summary, per-case duration suffixes and xUnit stack lines.
+
+    const REAL_BUILD_ERROR: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_build_error.txt");
+    const REAL_BUILD_WARNINGS: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_build_warnings.txt");
+    const REAL_TEST_DEFAULT: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_test_default.txt");
+    const REAL_TEST_DETAILED: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_test_detailed.txt");
+    const REAL_FORMAT: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_format_whitespace.txt");
+    const REAL_RESTORE: &str =
+        include_str!("../../../tests/data/raw_output/dotnet_restore_nu1101.txt");
+
+    #[test]
+    fn test_real_build_error_is_deduplicated() {
+        let issues = DotnetParser::new()
+            .parse(REAL_BUILD_ERROR)
+            .data_or_default_owned();
+
+        assert_eq!(
+            issues.len(),
+            1,
+            "MSBuild prints each diagnostic twice; dedup must collapse it"
+        );
+        assert_eq!(issues[0].code.as_deref(), Some("CS1002"));
+        assert!(matches!(issues[0].level, IssueLevel::Error));
+        assert_eq!(issues[0].location.line_number, Some(10));
+        assert_eq!(issues[0].location.column_number, Some(25));
+    }
+
+    #[test]
+    fn test_real_build_warnings_are_deduplicated() {
+        let issues = DotnetParser::new()
+            .parse(REAL_BUILD_WARNINGS)
+            .data_or_default_owned();
+
+        assert_eq!(issues.len(), 2, "two unique warnings, each printed twice");
+        assert!(issues.iter().all(|i| matches!(i.level, IssueLevel::Warning)));
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("CS0219")));
+        assert!(issues.iter().any(|i| i.code.as_deref() == Some("CS8602")));
+    }
+
+    #[test]
+    fn test_real_format_whitespace_issues() {
+        let issues = DotnetParser::new()
+            .parse(REAL_FORMAT)
+            .data_or_default_owned();
+
+        assert_eq!(issues.len(), 4);
+        assert!(issues
+            .iter()
+            .all(|i| i.code.as_deref() == Some("WHITESPACE")));
+        assert!(issues.iter().all(|i| matches!(i.level, IssueLevel::Error)));
+        assert!(issues
+            .iter()
+            .all(|i| i.message.starts_with("Fix whitespace formatting")));
+    }
+
+    #[test]
+    fn test_real_restore_diagnostic() {
+        let issues = DotnetParser::new()
+            .parse(REAL_RESTORE)
+            .data_or_default_owned();
+
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].code.as_deref(), Some("NU1101"));
+        assert!(matches!(issues[0].level, IssueLevel::Error));
+        assert!(issues[0]
+            .location
+            .file_path
+            .ends_with("BadRestore.csproj"));
+    }
+
+    #[test]
+    fn test_real_test_default_output() {
+        let parsed = DotnetParser::new().parse_test_output(REAL_TEST_DEFAULT);
+
+        let summary = parsed.test_summary.expect("default summary must parse");
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.passed, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.ignored, 1);
+
+        assert_eq!(parsed.failed_tests.len(), 1);
+        assert_eq!(
+            parsed.failed_tests[0].name,
+            "DemoApp.Tests.UnitTest1.Fails",
+            "duration suffix must be stripped"
+        );
+        assert_eq!(parsed.ignored_tests.len(), 1);
+        assert_eq!(
+            parsed.ignored_tests[0].name,
+            "DemoApp.Tests.UnitTest1.Skipped"
+        );
+        assert!(parsed.passed_tests.is_empty(), "default output has no passed detail line");
+        assert!(parsed.compile_issues.is_empty());
+    }
+
+    #[test]
+    fn test_real_test_detailed_output() {
+        let parsed = DotnetParser::new().parse_test_output(REAL_TEST_DETAILED);
+
+        let summary = parsed
+            .test_summary
+            .expect("detailed multi-line summary must parse");
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.passed, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.ignored, 1);
+        assert!(summary.execution_time.is_some());
+
+        assert_eq!(parsed.passed_tests.len(), 1);
+        assert_eq!(parsed.passed_tests[0].name, "DemoApp.Tests.UnitTest1.Passes");
+        assert_eq!(parsed.failed_tests[0].name, "DemoApp.Tests.UnitTest1.Fails");
+        assert!(parsed.compile_issues.is_empty(), "xUnit stack lines must not become issues");
+    }
+
+    #[test]
+    fn test_duration_suffix_and_xunit_stack_filtering() {
+        assert_eq!(
+            DotnetParser::strip_duration_suffix("Tests.Foo [12 ms]"),
+            "Tests.Foo"
+        );
+        assert_eq!(
+            DotnetParser::strip_duration_suffix("Tests.Foo [1.5 s]"),
+            "Tests.Foo"
+        );
+        assert_eq!(
+            DotnetParser::strip_duration_suffix("Tests.Foo"),
+            "Tests.Foo"
+        );
+
+        let line = "[xUnit.net 00:00:00.22]         /app/Tests/UnitTest1.cs(14,0): at DemoApp.Tests.UnitTest1.Fails()";
+        assert!(DotnetParser::new().parse_format_issue(line).is_none());
     }
 }

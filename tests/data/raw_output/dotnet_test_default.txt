@@ -1,0 +1,20 @@
+  Determining projects to restore...
+  All projects are up-to-date for restore.
+  DemoApp.Tests -> /workspace/dotnet-e2e/DemoApp.Tests/bin/Debug/net10.0/DemoApp.Tests.dll
+Test run for /workspace/dotnet-e2e/DemoApp.Tests/bin/Debug/net10.0/DemoApp.Tests.dll (.NETCoreApp,Version=v10.0)
+A total of 1 test files matched the specified pattern.
+[xUnit.net 00:00:00.18]     DemoApp.Tests.UnitTest1.Skipped [SKIP]
+[xUnit.net 00:00:00.22]     DemoApp.Tests.UnitTest1.Fails [FAIL]
+  Skipped DemoApp.Tests.UnitTest1.Skipped [1 ms]
+  Failed DemoApp.Tests.UnitTest1.Fails [2 ms]
+  Error Message:
+   Assert.Equal() Failure: Values differ
+Expected: 3
+Actual:   2
+  Stack Trace:
+     at DemoApp.Tests.UnitTest1.Fails() in /workspace/dotnet-e2e/DemoApp.Tests/UnitTest1.cs:line 14
+   at System.Reflection.MethodBaseInvoker.InterpretedInvoke_Method(Object obj, IntPtr* args)
+   at System.Reflection.MethodBaseInvoker.InvokeWithNoArgs(Object obj, BindingFlags invokeAttr)
+
+Failed!  - Failed:     1, Passed:     1, Skipped:     1, Total:     3, Duration: 34 ms - DemoApp.Tests.dll (net10.0)
+VSTEST_ARTIFACTS_DIRECTORY environment variable was not found, falling back to a user-private temporary directory. This is most likely caused by an outdated Microsoft.NET.Test.Sdk package reference in the test project.

@@ -1,7 +1,7 @@
 //! Dotnet Restore Integration Tests
 //! Verify dotnet restore command discovery and NuGet diagnostic parsing end-to-end.
 
-use analyzer::core::{BuildAnalyzer, IssueLevel, OutputParser, TechStack};
+use analyzer::core::{BuildAnalyzer, IssueLevel, OutputParser, TechStack, TestOutputParser};
 use analyzer::discover::{classify_command, rewrite_command, Classification};
 use analyzer::plugins::dotnet::parser::DotnetParser;
 use analyzer::plugins::dotnet::DotnetAnalyzer;
@@ -114,4 +114,101 @@ fn test_dotnet_analyzer_restore_registration() {
     assert_eq!(analyzer.tech_stack(), TechStack::Dotnet);
     assert_eq!(analyzer.name(), "dotnet");
     assert!(analyzer.supported_commands().contains(&"dotnet"));
+}
+
+// ---------------------------------------------------------------------------
+// Real .NET 10 output fixtures (captured from dotnet 10.0.404 on linux-arm64)
+// ---------------------------------------------------------------------------
+
+const REAL_BUILD_ERROR: &str = include_str!("data/raw_output/dotnet_build_error.txt");
+const REAL_BUILD_WARNINGS: &str = include_str!("data/raw_output/dotnet_build_warnings.txt");
+const REAL_TEST_DEFAULT: &str = include_str!("data/raw_output/dotnet_test_default.txt");
+const REAL_TEST_DETAILED: &str = include_str!("data/raw_output/dotnet_test_detailed.txt");
+const REAL_FORMAT: &str = include_str!("data/raw_output/dotnet_format_whitespace.txt");
+
+#[test]
+fn test_real_build_warnings_are_deduplicated() {
+    let issues = DotnetParser::new()
+        .parse(REAL_BUILD_WARNINGS)
+        .data_or_default_owned();
+
+    assert_eq!(
+        issues.len(),
+        2,
+        "MSBuild repeats every warning in the build summary; dedup must collapse it"
+    );
+    assert!(issues.iter().all(|i| i.level == IssueLevel::Warning));
+}
+
+#[test]
+fn test_real_build_error_is_deduplicated() {
+    let issues = DotnetParser::new()
+        .parse(REAL_BUILD_ERROR)
+        .data_or_default_owned();
+
+    assert_eq!(issues.len(), 1);
+    assert_eq!(issues[0].code.as_deref(), Some("CS1002"));
+    assert_eq!(issues[0].level, IssueLevel::Error);
+}
+
+#[test]
+fn test_real_format_whitespace_output() {
+    let issues = DotnetParser::new()
+        .parse(REAL_FORMAT)
+        .data_or_default_owned();
+
+    assert_eq!(issues.len(), 4);
+    assert!(issues
+        .iter()
+        .all(|i| i.code.as_deref() == Some("WHITESPACE")));
+    assert!(issues.iter().all(|i| i.level == IssueLevel::Error));
+}
+
+#[test]
+fn test_real_test_default_output() {
+    let parsed = DotnetParser::new().parse_test_output(REAL_TEST_DEFAULT);
+    let summary = parsed.test_summary.expect("default summary must parse");
+
+    assert_eq!(
+        (
+            summary.total,
+            summary.passed,
+            summary.failed,
+            summary.ignored
+        ),
+        (3, 1, 1, 1)
+    );
+    assert_eq!(parsed.failed_tests.len(), 1);
+    assert_eq!(
+        parsed.failed_tests[0].name,
+        "DemoApp.Tests.UnitTest1.Fails"
+    );
+    assert!(parsed.compile_issues.is_empty());
+}
+
+#[test]
+fn test_real_test_detailed_output() {
+    let parsed = DotnetParser::new().parse_test_output(REAL_TEST_DETAILED);
+    let summary = parsed
+        .test_summary
+        .expect("detailed multi-line summary must parse");
+
+    assert_eq!(
+        (
+            summary.total,
+            summary.passed,
+            summary.failed,
+            summary.ignored
+        ),
+        (3, 1, 1, 1)
+    );
+    assert_eq!(parsed.passed_tests.len(), 1);
+    assert_eq!(
+        parsed.passed_tests[0].name,
+        "DemoApp.Tests.UnitTest1.Passes"
+    );
+    assert!(
+        parsed.compile_issues.is_empty(),
+        "xUnit stack lines must not become FORMAT issues"
+    );
 }

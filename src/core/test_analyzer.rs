@@ -37,6 +37,11 @@ pub struct ParsedTestOutput {
     pub passed_tests: Vec<TestCase>,
     /// Neglected Test Cases
     pub ignored_tests: Vec<TestCase>,
+    /// Exit code of the test command (None when the output was not executed,
+    /// e.g. log-file mode).
+    pub exit_code: Option<i32>,
+    /// Whether the test command exited with a non-zero status.
+    pub command_failed: bool,
 }
 
 impl ParsedTestOutput {
@@ -60,6 +65,8 @@ impl From<ParsedTestOutput> for TestAnalysisResult {
         result.passed_tests = output.passed_tests;
         result.ignored_tests = output.ignored_tests;
         result.has_test_output = true;
+        result.exit_code = output.exit_code;
+        result.command_failed = output.command_failed;
 
         result
     }
@@ -114,7 +121,7 @@ impl From<&AnalyzeOptions> for TestOptions {
             bin: None,
             test: None,
             doc_only: false,
-            package: None,
+            package: options.package.first().cloned(),
             timeout: None,
             race: false,
             coverage: false,
@@ -137,17 +144,30 @@ pub trait TestAnalyzer: Send + Sync {
             .build_test_command(options)
             .with_verbose(!options.verbosity.is_minimal());
         let output = builder
-            .execute()
+            .execute_with_status()
             .map_err(|e| TestAnalyzerError::CommandFailed(e.to_string()))?;
+        let exit_code = output.status.code();
+        let command_failed = !output.status.success();
+        let mut combined = output.combined;
+        if let Some(hint) = crate::config::tee_writer::tee_and_hint(
+            &combined,
+            &builder.command_string(),
+            exit_code.unwrap_or(1),
+        ) {
+            combined.push('\n');
+            combined.push_str(&hint);
+        }
         // The compile path (run_analyzer) strips ANSI escape codes via the
         // streaming post-processor before parsing; the test path must do the
         // same here or prefix-anchored patterns (e.g. "[ERROR]") silently miss
         // colorized build tool output.
-        let clean = crate::core::utils::strip_ansi(&output);
-        let parsed = self
+        let clean = crate::core::utils::strip_ansi(&combined);
+        let mut parsed = self
             .test_parser()
             .ok_or(TestAnalyzerError::NotSupported)?
             .parse_test_output(&clean);
+        parsed.exit_code = exit_code;
+        parsed.command_failed = command_failed;
         Ok(parsed)
     }
 
@@ -204,6 +224,20 @@ mod tests {
     }
 
     #[test]
+    fn test_test_options_from_analyze_options_carries_package() {
+        let analyze_opts = AnalyzeOptions {
+            subcommand: Some(SubCommand::new("test")),
+            package: vec!["DemoApp.Tests/DemoApp.Tests.csproj".to_string()],
+            ..Default::default()
+        };
+        let test_opts = TestOptions::from(&analyze_opts);
+        assert_eq!(
+            test_opts.package.as_deref(),
+            Some("DemoApp.Tests/DemoApp.Tests.csproj")
+        );
+    }
+
+    #[test]
     fn test_parsed_test_output_to_test_analysis_result() {
         let output = ParsedTestOutput {
             compile_issues: vec![
@@ -226,6 +260,8 @@ mod tests {
                 TestCase::new("test_pass", TestStatus::Passed),
             ],
             ignored_tests: vec![],
+            exit_code: Some(1),
+            command_failed: false,
         };
 
         let result: TestAnalysisResult = output.into();
