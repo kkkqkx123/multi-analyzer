@@ -1,0 +1,10 @@
+Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8
+src/main/scala/com/example/Broken.scala:5: error: type mismatch;
+ found   : String("not an int")
+ required: Int
+    val text: Int = "not an int"
+                    ^
+src/main/scala/com/example/Broken.scala:6: error: not found: value undefinedFunction
+    text + undefinedFunction()
+           ^
+2 errors

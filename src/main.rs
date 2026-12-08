@@ -979,6 +979,8 @@ fn show_help() {
     println!("  rspec         Ruby RSpec test framework");
     println!("  maven         Java/Maven projects            (aliases: mvn)");
     println!("  gradle        Java/Gradle projects           (aliases: gradlew)");
+    println!("  kotlin        Kotlin projects                (tools: kotlinc, gradle, mvn)");
+    println!("  scala         Scala projects                 (tools: scalac, sbt, scala-cli)");
     println!("  cmake         C++/CMake projects             (aliases: cmake-build)");
     println!("  gcc           C++/GCC projects               (aliases: g++)");
     println!("  clang         C++/Clang projects             (aliases: clang++)");
@@ -1017,6 +1019,10 @@ fn show_help() {
     println!("  analyzer go \"vet ./...\"");
     println!("  analyzer maven \"compile\"");
     println!("  analyzer gradle \"test\"");
+    println!("  analyzer kotlin \"src/main/kotlin/Main.kt -d build/classes\"");
+    println!("  analyzer kotlin \"gradle compileKotlin\"");
+    println!("  analyzer scala \"src/main/scala/App.scala -d build/classes\"");
+    println!("  analyzer scala \"sbt compile\"");
     println!();
     println!("Cargo Workspace Options:");
     println!("  --workspace             Analyze all workspace members");

@@ -65,6 +65,8 @@ pub const RULE_SETS: &[RuleSet] = &[
     RuleSet::new("Python", PYTHON_RULES),
     RuleSet::new("Go", GO_RULES),
     RuleSet::new("Java", JAVA_RULES),
+    RuleSet::new("Kotlin", KOTLIN_RULES),
+    RuleSet::new("Scala", SCALA_RULES),
     RuleSet::new(".NET", DOTNET_RULES),
     RuleSet::new("Ruby", RUBY_RULES),
     RuleSet::new("C++", CPP_RULES),
@@ -212,6 +214,56 @@ pub const JAVA_RULES: &[CommandRule] = &[
         subcommand_template: "{2}",
         prefixes: &["gradle", "gradlew"],
         category: "Java",
+    },
+];
+
+/// Kotlin ecosystem rules
+pub const KOTLIN_RULES: &[CommandRule] = &[
+    CommandRule {
+        pattern: r"^kotlinc\b\s*(.*)$",
+        tech_stack: TechStack::Kotlin,
+        subcommand_template: "{1}",
+        prefixes: &["kotlinc"],
+        category: "Kotlin",
+    },
+    CommandRule {
+        pattern: r"^kotlin\b\s+(.*)$",
+        tech_stack: TechStack::Kotlin,
+        subcommand_template: "{1}",
+        prefixes: &["kotlin"],
+        category: "Kotlin",
+    },
+];
+
+/// Scala ecosystem rules
+pub const SCALA_RULES: &[CommandRule] = &[
+    CommandRule {
+        pattern: r"^scalac\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "{1}",
+        prefixes: &["scalac"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^scala-cli\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "scala-cli {1}",
+        prefixes: &["scala-cli"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^sbt\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "{1}",
+        prefixes: &["sbt"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^scala\b\s+(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "scala {1}",
+        prefixes: &["scala"],
+        category: "Scala",
     },
 ];
 
@@ -472,6 +524,50 @@ pub const RULES: &[CommandRule] = &[
         subcommand_template: "{2}",
         prefixes: &["gradle", "gradlew"],
         category: "Java",
+    },
+    // ============ Kotlin ============
+    CommandRule {
+        pattern: r"^kotlinc\b\s*(.*)$",
+        tech_stack: TechStack::Kotlin,
+        subcommand_template: "{1}",
+        prefixes: &["kotlinc"],
+        category: "Kotlin",
+    },
+    CommandRule {
+        pattern: r"^kotlin\b\s+(.*)$",
+        tech_stack: TechStack::Kotlin,
+        subcommand_template: "{1}",
+        prefixes: &["kotlin"],
+        category: "Kotlin",
+    },
+    // ============ Scala ============
+    CommandRule {
+        pattern: r"^scalac\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "{1}",
+        prefixes: &["scalac"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^scala-cli\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "scala-cli {1}",
+        prefixes: &["scala-cli"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^sbt\b\s*(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "{1}",
+        prefixes: &["sbt"],
+        category: "Scala",
+    },
+    CommandRule {
+        pattern: r"^scala\b\s+(.*)$",
+        tech_stack: TechStack::Scala,
+        subcommand_template: "scala {1}",
+        prefixes: &["scala"],
+        category: "Scala",
     },
     // ============ .NET ============
     CommandRule {

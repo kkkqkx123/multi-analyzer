@@ -1,0 +1,7 @@
+Picked up JAVA_TOOL_OPTIONS: -Dfile.encoding=UTF-8 -Dstdout.encoding=UTF-8 -Dstderr.encoding=UTF-8
+src/main/kotlin/com/example/Broken.kt:4:21: error: initializer type mismatch: expected 'kotlin.Int', actual 'kotlin.String'.
+    val text: Int = "this is not an int"
+                    ^^^^^^^^^^^^^^^^^^^^
+src/main/kotlin/com/example/Broken.kt:5:19: error: unresolved reference 'undefinedFunction'.
+    return text + undefinedFunction()
+                  ^^^^^^^^^^^^^^^^^

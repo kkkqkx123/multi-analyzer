@@ -6,9 +6,11 @@ pub mod cpp;
 pub mod dotnet;
 pub mod go;
 pub mod java;
+pub mod kotlin;
 pub mod npm;
 pub mod python;
 pub mod ruby;
+pub mod scala;
 
 use crate::core::PluginRegistry;
 
@@ -38,6 +40,12 @@ pub fn create_registry() -> PluginRegistry {
     // Registering the Java Analyzers
     registry.register(Box::new(java::MavenAnalyzer::new()));
     registry.register(Box::new(java::GradleAnalyzer::new()));
+
+    // Registering the Kotlin Analyzer
+    registry.register(Box::new(kotlin::KotlinAnalyzer::new()));
+
+    // Registering the Scala Analyzer
+    registry.register(Box::new(scala::ScalaAnalyzer::new()));
 
     // Registering the Go Analyzers
     registry.register(Box::new(go::GoAnalyzer::new()));

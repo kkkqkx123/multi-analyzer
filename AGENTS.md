@@ -56,6 +56,8 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Node.js   | `npm`, `pnpm`, `yarn` analyzers | `lint`, `typecheck`/`type-check`, `audit`, `test`; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest, Next.js build | yes |
 | Python    | `mypy`, `pytest`, `ruff`, `black`, `ty` | `mypy [--strict]`, `pytest`, `ruff check/format`, `black`, `ty` | pytest |
 | Java      | `MavenAnalyzer`, `GradleAnalyzer` | `compile/test/verify/package`, `compileJava/test/check` | yes |
+| Kotlin    | `KotlinAnalyzer` | `kotlinc`, `kotlin`, `gradle`/`gradlew`, `mvn` (compiler-driven parsing) | — |
+| Scala     | `ScalaAnalyzer` | `scalac`, `scala`, `sbt`, `scala-cli`, `gradle`/`gradlew`, `mvn` | — |
 | Go        | `GoAnalyzer`, `GolangciLintAnalyzer` | `build/test/vet/fmt`, `gofmt`, `golangci-lint run` | yes |
 | .NET      | `DotnetAnalyzer` | `build`, `test`, `format`                  | yes |
 | Ruby      | `RubyAnalyzer` (RuboCop), `RubyAnalyzer::rspec` | `rubocop`, `rspec`, `rake`, `rails`; parser also handles Minitest | rspec |
