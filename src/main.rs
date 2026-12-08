@@ -986,6 +986,8 @@ fn show_help() {
     println!("  clang         C++/Clang projects             (aliases: clang++)");
     println!("  clang-format  C++/ClangFormat formatter      (aliases: cpp-format)");
     println!("  msvc          C++/MSVC projects              (aliases: cl)");
+    println!("  meson         C++/Meson build system         (aliases: meson-build)");
+    println!("  ninja         C++/Ninja build executor       (aliases: ninja-build)");
     println!();
     println!("The <command> is passed directly to the build tool.");
     println!("Use quotes for commands with spaces.");
@@ -1023,6 +1025,9 @@ fn show_help() {
     println!("  analyzer kotlin \"gradle compileKotlin\"");
     println!("  analyzer scala \"src/main/scala/App.scala -d build/classes\"");
     println!("  analyzer scala \"sbt compile\"");
+    println!("  analyzer meson \"setup builddir\"");
+    println!("  analyzer meson \"compile -C builddir\"");
+    println!("  analyzer ninja \"-C builddir\"");
     println!();
     println!("Cargo Workspace Options:");
     println!("  --workspace             Analyze all workspace members");

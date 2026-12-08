@@ -1,0 +1,11 @@
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/cloud/devTools/python/3.12.5/bin/ninja -C /tmp/meson-e2e/builddir
+ninja: Entering directory `/tmp/meson-e2e/builddir'
+[1/2] Compiling C++ object demo.p/src_main.cpp.o
+FAILED: [code=1] demo.p/src_main.cpp.o
+c++ -Idemo.p -I. -I.. -fdiagnostics-color=always -D_GLIBCXX_ASSERTIONS=1 -D_FILE_OFFSET_BITS=64 -Wall -Winvalid-pch -Wextra -std=c++17 -O0 -g -MD -MQ demo.p/src_main.cpp.o -MF demo.p/src_main.cpp.o.d -o demo.p/src_main.cpp.o -c ../src/main.cpp
+../src/main.cpp: In function ‘int main()’:
+../src/main.cpp:7:34: error: ‘undefined_var’ was not declared in this scope
+    7 |     std::cout << "missing = " << undefined_var << std::endl;
+      |                                  ^~~~~~~~~~~~~
+ninja: build stopped: subcommand failed.

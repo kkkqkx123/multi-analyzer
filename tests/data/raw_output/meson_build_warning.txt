@@ -1,0 +1,10 @@
+INFO: autodetecting backend as ninja
+INFO: calculating backend command to run: /opt/cloud/devTools/python/3.12.5/bin/ninja -C /tmp/meson-warn/builddir
+ninja: Entering directory `/tmp/meson-warn/builddir'
+[1/3] Compiling C++ object demo.p/src_util.cpp.o
+../src/util.cpp: In function ‘int add(int, int)’:
+../src/util.cpp:4:9: warning: unused variable ‘unused’ [-Wunused-variable]
+    4 |     int unused = 0;
+      |         ^~~~~~
+[2/3] Compiling C++ object demo.p/src_main.cpp.o
+[3/3] Linking target demo

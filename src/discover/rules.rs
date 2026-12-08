@@ -371,6 +371,21 @@ pub const CPP_RULES: &[CommandRule] = &[
         prefixes: &["cl", "msvc"],
         category: "C++",
     },
+    CommandRule {
+        pattern: r"^meson\s+(setup|compile|test|introspect|configure|install|dist)\b",
+        tech_stack: TechStack::Meson,
+        subcommand_template: "{1}",
+        prefixes: &["meson"],
+        category: "C++",
+    },
+    CommandRule {
+        // Ninja has no subcommands; forward all flags/targets verbatim.
+        pattern: r"^ninja\s+(.*)$",
+        tech_stack: TechStack::Ninja,
+        subcommand_template: "{1}",
+        prefixes: &["ninja"],
+        category: "C++",
+    },
 ];
 
 /// Broad fallback rules evaluated after all specific categories
@@ -664,6 +679,20 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::Msvc,
         subcommand_template: "/Zs",
         prefixes: &["cl", "msvc"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^meson\s+(setup|compile|test|introspect|configure|install|dist)\b",
+        tech_stack: TechStack::Meson,
+        subcommand_template: "{1}",
+        prefixes: &["meson"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^ninja\s+(.*)$",
+        tech_stack: TechStack::Ninja,
+        subcommand_template: "{1}",
+        prefixes: &["ninja"],
         category: "C++",
     },
     // ============ Broad fallback patterns (lower priority, after specific rules) ============

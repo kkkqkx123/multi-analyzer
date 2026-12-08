@@ -1,0 +1,15 @@
+The Meson build system
+Version: 1.12.1
+Source dir: /tmp/meson-cfg
+Build dir: /tmp/meson-cfg/builddir
+Build type: native build
+Project name: meson-cfg
+Project version: undefined
+C++ compiler for the host machine: c++ (gcc 12.3.1 "c++ (GCC) 12.3.1 (openEuler 12.3.1-62.r1.hce3)")
+C++ linker for the host machine: c++ ld.bfd 2.41
+Host machine cpu family: aarch64
+Host machine cpu: aarch64
+
+meson.build:2:0: ERROR: File src/missing.cpp does not exist.
+
+A full log can be found at /tmp/meson-cfg/builddir/meson-logs/meson-log.txt

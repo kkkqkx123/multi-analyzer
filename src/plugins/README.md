@@ -14,7 +14,7 @@ supported through 24 registered analyzer instances (see `plugins.rs`).
 | Java | `java/` | `maven`, `gradle` |
 | .NET | `dotnet/` | `dotnet build/test/format` |
 | Ruby | `ruby/` | `rubocop`, `rspec` (parser also handles `rake`, Minitest) |
-| C/C++ | `cpp/` | `cmake`, `gcc`, `clang`, `clang-check`, `clang-format`, `clang-tidy`, `iwyu`, `msvc` |
+| C/C++ | `cpp/` | `cmake`, `gcc`, `clang`, `clang-check`, `clang-format`, `clang-tidy`, `iwyu`, `msvc`, `meson`, `ninja` |
 
 ## Adding a New Plugin
 

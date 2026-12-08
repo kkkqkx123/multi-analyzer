@@ -446,6 +446,8 @@ pub enum TechStack {
     ClangTidy,
     IncludeWhatYouUse,
     Msvc,
+    Meson,
+    Ninja,
 }
 
 impl TechStack {
@@ -478,6 +480,8 @@ impl TechStack {
             TechStack::ClangTidy => "clang-tidy",
             TechStack::IncludeWhatYouUse => "include-what-you-use",
             TechStack::Msvc => "msvc",
+            TechStack::Meson => "meson",
+            TechStack::Ninja => "ninja",
         }
     }
 
@@ -496,6 +500,8 @@ impl TechStack {
                 | TechStack::ClangTidy
                 | TechStack::IncludeWhatYouUse
                 | TechStack::Msvc
+                | TechStack::Meson
+                | TechStack::Ninja
         )
     }
 }
@@ -532,6 +538,8 @@ impl std::str::FromStr for TechStack {
             "clang-tidy" | "clangtidy" | "tidy" => Ok(TechStack::ClangTidy),
             "include-what-you-use" | "iwyu" => Ok(TechStack::IncludeWhatYouUse),
             "msvc" | "cl" => Ok(TechStack::Msvc),
+            "meson" | "meson-build" => Ok(TechStack::Meson),
+            "ninja" | "ninja-build" => Ok(TechStack::Ninja),
             _ => Err(format!("Unknown tech stack: {}", s)),
         }
     }
@@ -1402,6 +1410,8 @@ mod types_tests {
         assert_eq!("clang".parse::<TechStack>().unwrap(), TechStack::Clang);
         assert_eq!("clang-format".parse::<TechStack>().unwrap(), TechStack::ClangFormat);
         assert_eq!("msvc".parse::<TechStack>().unwrap(), TechStack::Msvc);
+        assert_eq!("meson".parse::<TechStack>().unwrap(), TechStack::Meson);
+        assert_eq!("ninja".parse::<TechStack>().unwrap(), TechStack::Ninja);
         assert_eq!("cargo-nextest".parse::<TechStack>().unwrap(), TechStack::Nextest);
     }
 
@@ -1427,6 +1437,8 @@ mod types_tests {
         assert_eq!("g++".parse::<TechStack>().unwrap(), TechStack::Gcc);
         assert_eq!("clang++".parse::<TechStack>().unwrap(), TechStack::Clang);
         assert_eq!("cl".parse::<TechStack>().unwrap(), TechStack::Msvc);
+        assert_eq!("meson-build".parse::<TechStack>().unwrap(), TechStack::Meson);
+        assert_eq!("ninja-build".parse::<TechStack>().unwrap(), TechStack::Ninja);
     }
 
     #[test]

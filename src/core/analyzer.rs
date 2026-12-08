@@ -120,6 +120,9 @@ impl PluginRegistry {
             TechStack::Npm | TechStack::Pnpm | TechStack::Yarn => {
                 project_path.join("package.json").exists()
             }
+            TechStack::Meson => project_path.join("meson.build").exists(),
+            TechStack::Ninja => project_path.join("build.ninja").exists()
+                || project_path.join("build").join("build.ninja").exists(),
             _ => true, // For other stacks, assume applicable
         };
 

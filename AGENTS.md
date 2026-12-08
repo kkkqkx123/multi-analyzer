@@ -61,7 +61,7 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Go        | `GoAnalyzer`, `GolangciLintAnalyzer` | `build/test/vet/fmt`, `gofmt`, `golangci-lint run` | yes |
 | .NET      | `DotnetAnalyzer` | `build`, `test`, `format`                  | yes |
 | Ruby      | `RubyAnalyzer` (RuboCop), `RubyAnalyzer::rspec` | `rubocop`, `rspec`, `rake`, `rails`; parser also handles Minitest | rspec |
-| C++       | `CMake`, `Gcc`, `Clang`, `ClangCheck`, `ClangFormat`, `ClangTidy`, `Iwyu`, `Msvc` | cmake/gcc/g++/clang/clang++/clang-check/clang-format/clang-tidy/include-what-you-use/cl.exe | — |
+| C++       | `CMake`, `Gcc`, `Clang`, `ClangCheck`, `ClangFormat`, `ClangTidy`, `Iwyu`, `Msvc`, `Meson`, `Ninja` | cmake/gcc/g++/clang/clang++/clang-check/clang-format/clang-tidy/include-what-you-use/cl.exe/meson/ninja | — |
 
 Notes:
 

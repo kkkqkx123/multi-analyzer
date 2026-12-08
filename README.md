@@ -14,7 +14,7 @@ Node.js, Python, Java, Go, .NET, Ruby and C/C++.
   - Go: `go build/test/vet/fmt`, `gofmt`, `golangci-lint run`
   - .NET: `dotnet build/test/format`
   - Ruby: `rubocop`, `rspec`, `rake`, `rails` (parser also handles Minitest)
-  - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`
+  - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`, `meson`, `ninja`
 - **Plugin-based Architecture**: Easily extendable for new tools
 - **Command auto-detection**: `analyzer run` classifies raw shell commands via
   static rules with config-defined command fallback
@@ -90,6 +90,13 @@ analyzer clang "-fsyntax-only main.cpp"
 
 # Analyze C++ project with MSVC
 analyzer msvc "/Zs main.cpp"
+
+# Analyze C++ project with Meson
+analyzer meson "setup build"
+analyzer meson "compile -C build"
+
+# Analyze C++ project with Ninja
+analyzer ninja "-C build"
 ```
 
 ### Options
@@ -191,7 +198,7 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Go        | go, golangci-lint |
 | .NET      | dotnet |
 | Ruby      | RuboCop, RSpec |
-| C/C++     | CMake, GCC, Clang, ClangCheck, ClangFormat, ClangTidy, Iwyu, MSVC |
+| C/C++     | CMake, GCC, Clang, ClangCheck, ClangFormat, ClangTidy, Iwyu, MSVC, Meson, Ninja |
 
 ## Use Cases
 

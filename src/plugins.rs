@@ -67,6 +67,8 @@ pub fn create_registry() -> PluginRegistry {
     registry.register(Box::new(cpp::ClangTidyAnalyzer::new()));
     registry.register(Box::new(cpp::IwyuAnalyzer::new()));
     registry.register(Box::new(cpp::MsvcAnalyzer::new()));
+    registry.register(Box::new(cpp::MesonAnalyzer::new()));
+    registry.register(Box::new(cpp::NinjaAnalyzer::new()));
 
     registry
 }
