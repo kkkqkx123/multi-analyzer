@@ -386,6 +386,44 @@ pub const CPP_RULES: &[CommandRule] = &[
         prefixes: &["ninja"],
         category: "C++",
     },
+    // Bare-command rules (option-driven mode): with no subcommand the full
+    // command is assembled from analyzer options (--build-dir, --source-dir,
+    // --target-files, ...). These stacks all allow a default command.
+    CommandRule {
+        pattern: r"^cmake\s*$",
+        tech_stack: TechStack::CMake,
+        subcommand_template: "",
+        prefixes: &["cmake"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(gcc|g\+\+)\s*$",
+        tech_stack: TechStack::Gcc,
+        subcommand_template: "",
+        prefixes: &["gcc", "g++"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(clang|clang\+\+)\s*$",
+        tech_stack: TechStack::Clang,
+        subcommand_template: "",
+        prefixes: &["clang", "clang++"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(cl|cl\.exe|msvc)\s*$",
+        tech_stack: TechStack::Msvc,
+        subcommand_template: "",
+        prefixes: &["cl", "msvc"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^meson\s*$",
+        tech_stack: TechStack::Meson,
+        subcommand_template: "",
+        prefixes: &["meson"],
+        category: "C++",
+    },
 ];
 
 /// Broad fallback rules evaluated after all specific categories
@@ -693,6 +731,44 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::Ninja,
         subcommand_template: "{1}",
         prefixes: &["ninja"],
+        category: "C++",
+    },
+    // Bare-command rules (option-driven mode): with no subcommand the full
+    // command is assembled from analyzer options (--build-dir, --source-dir,
+    // --target-files, ...). These stacks all allow a default command.
+    CommandRule {
+        pattern: r"^cmake\s*$",
+        tech_stack: TechStack::CMake,
+        subcommand_template: "",
+        prefixes: &["cmake"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(gcc|g\+\+)\s*$",
+        tech_stack: TechStack::Gcc,
+        subcommand_template: "",
+        prefixes: &["gcc", "g++"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(clang|clang\+\+)\s*$",
+        tech_stack: TechStack::Clang,
+        subcommand_template: "",
+        prefixes: &["clang", "clang++"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^(cl|cl\.exe|msvc)\s*$",
+        tech_stack: TechStack::Msvc,
+        subcommand_template: "",
+        prefixes: &["cl", "msvc"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^meson\s*$",
+        tech_stack: TechStack::Meson,
+        subcommand_template: "",
+        prefixes: &["meson"],
         category: "C++",
     },
     // ============ Broad fallback patterns (lower priority, after specific rules) ============

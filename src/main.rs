@@ -2,14 +2,14 @@
 //!
 //! Usage: analyzer run "<shell command>" [options]
 //!
-//! The only analysis entry point is `run`: the raw shell command is either
-//! classified automatically by the discover engine, or the tech stack is
-//! given explicitly with `--stack` to bypass classification.
+//! The only analysis entry point is `run`: the raw shell command is
+//! classified automatically by the discover engine (static rules with a
+//! config-defined commands fallback); no tech-stack argument is required.
 //!
 //! Examples:
 //!   analyzer run "cargo check"
 //!   analyzer run "npm run typecheck"
-//!   analyzer run --stack cmake "--build build" --log-file /tmp/zlm_build_warn.log
+//!   analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
 
 use std::env;
 use std::path::Path;
@@ -74,10 +74,6 @@ fn main() {
             args[1]
         );
         eprintln!("Use: analyzer run \"<shell command>\" [options]");
-        eprintln!(
-            "Or specify the stack explicitly: analyzer run --stack <stack> \
-             \"<command>\" [options]"
-        );
         eprintln!("Run 'analyzer --help' for details.");
         std::process::exit(EXIT_USAGE);
     }
@@ -85,9 +81,8 @@ fn main() {
     // Load configuration from file (global + project merge)
     let config = config::ConfigLoader::new().load();
 
-    // Normalize `--opt=value` and concatenated short options before extracting
-    // the optional --stack override so every downstream stage sees a single
-    // canonical representation.
+    // Normalize `--opt=value` and concatenated short options before resolution
+    // so every downstream stage sees a single canonical representation.
     let args = normalize_cli_args(args);
 
     match resolve_run_args(&args, &config) {
@@ -101,128 +96,66 @@ fn main() {
     }
 }
 
-/// Extract the optional `--stack <tech-stack>` override from a `run` argument
-/// vector and return the remaining arguments.
-///
-/// The override must appear before the first positional (the command string).
-/// Tokens after `--` are never inspected. Returns an error message when the
-/// override is misplaced or lacks a value.
-fn extract_stack_override(args: &[String]) -> Result<(Option<String>, Vec<String>), String> {
-    let mut stack: Option<String> = None;
-    let mut rest = Vec::with_capacity(args.len());
-    let mut positional_seen = false;
-    let mut passthrough = false;
-    let mut i = 0;
-
-    while i < args.len() {
-        let arg = args[i].as_str();
-
-        if passthrough {
-            rest.push(arg.to_string());
-            i += 1;
-            continue;
-        }
-        if arg == "--" {
-            passthrough = true;
-            rest.push(arg.to_string());
-            i += 1;
-            continue;
-        }
-
-        if arg == "--stack" {
-            if positional_seen {
-                return Err("--stack must appear before the command".to_string());
-            }
-            match args.get(i + 1) {
-                Some(value) => {
-                    stack = Some(value.clone());
-                    i += 2;
-                    continue;
-                }
-                None => return Err("--stack requires a tech stack value".to_string()),
-            }
-        }
-
-        if !arg.starts_with('-') {
-            positional_seen = true;
-        }
-        rest.push(arg.to_string());
-        i += 1;
-    }
-
-    Ok((stack, rest))
-}
-
-/// Resolve `analyzer run ...` into the direct-pipeline argument vector
-/// `["analyzer", <tech-stack>, <command>, ...options]` consumed by
+/// Resolve `analyzer run "<raw command>"` into the direct-pipeline argument
+/// vector `["analyzer", <tech-stack>, <command>, ...options]` consumed by
 /// [`parse_arguments`].
 ///
-/// Without `--stack` the raw command is classified by the discover engine.
-/// With `--stack` classification is bypassed and the first positional argument
-/// is used as the command string verbatim.
+/// The raw command is classified by the discover engine (static rules with a
+/// config-defined commands fallback); no tech-stack argument is required.
+/// Unrecognized commands are rejected with guidance to define the command
+/// under `[commands]` in the analyzer config.
 ///
 /// Returns `None` when resolution fails, after printing the reason to stderr.
 fn resolve_run_args(args: &[String], config: &config::AppConfig) -> Option<Vec<String>> {
-    let (stack_override, rest) = match extract_stack_override(&args[2..]) {
-        Ok(result) => result,
-        Err(message) => {
-            eprintln!("Error: {}", message);
+    let rest = &args[2..];
+
+    let raw_cmd = match rest.first() {
+        Some(cmd) if !cmd.starts_with('-') && !cmd.trim().is_empty() => cmd,
+        _ => {
+            eprintln!("Error: 'run' requires a command, e.g. analyzer run \"cargo check\"");
             std::process::exit(EXIT_USAGE);
         }
     };
 
-    let (tech_stack, command, tail): (TechStack, String, Vec<String>) = match &stack_override {
-        Some(raw_stack) => {
-            let tech_stack = match raw_stack.parse::<TechStack>() {
-                Ok(stack) => stack,
-                Err(e) => {
-                    eprintln!("Error: {}", e);
-                    std::process::exit(EXIT_USAGE);
-                }
-            };
-            // The first positional argument is the command string verbatim.
-            // When only flags are given the command stays empty and the stack
-            // must provide a default command (checked by parse_arguments).
-            match rest.split_first() {
-                Some((first, tail)) if !first.starts_with('-') => {
-                    (tech_stack, first.clone(), tail.to_vec())
-                }
-                _ => (tech_stack, String::new(), rest),
-            }
-        }
-        None => {
-            let raw_cmd = match rest.first() {
-                Some(cmd) if !cmd.starts_with('-') && !cmd.trim().is_empty() => cmd,
-                _ => {
-                    eprintln!(
-                        "Error: 'run' requires a command, e.g. analyzer run \"cargo check\""
-                    );
-                    std::process::exit(EXIT_USAGE);
-                }
-            };
-            // Expand configured aliases (e.g. `cc = "cargo check"`) on the raw
-            // command before classification. Aliases only apply on the
-            // auto-classification path; with --stack the command is verbatim.
-            let expanded = config.expand_alias(std::slice::from_ref(raw_cmd));
-            let raw_cmd = expanded.join(" ");
-            let (tech_stack, subcommand, extra_args) = resolve_raw_command(&raw_cmd, config)?;
-            // Fold extra rule-provided segments back into one command string.
-            let mut command = subcommand;
-            for extra in extra_args {
-                command.push(' ');
-                command.push_str(&extra);
-            }
-            (tech_stack, command, rest[1..].to_vec())
-        }
-    };
+    // Expand configured aliases (e.g. `cc = "cargo check"`) on the raw
+    // command before classification.
+    let expanded = config.expand_alias(std::slice::from_ref(raw_cmd));
+    let raw_cmd = expanded.join(" ");
+
+    let (tech_stack, subcommand, extra_args) = resolve_raw_command(&raw_cmd, config)?;
+
+    // Fold extra rule-provided segments back into one command string.
+    let mut command = subcommand;
+    for extra in extra_args {
+        command.push(' ');
+        command.push_str(&extra);
+    }
 
     // Rebuild the argv as the direct pipeline expects it, then append any
     // analyzer flags that followed the command string.
     let mut resolved = vec![args[0].clone(), tech_stack.as_str().to_string()];
     resolved.push(command);
-    resolved.extend(tail.iter().cloned());
+    resolved.extend(rest[1..].iter().cloned());
+
+    // Echo the resolution on stderr so the transformation applied to the raw
+    // command is visible before execution. stderr keeps stdout clean for
+    // report output.
+    let mut echo = format!("resolved: analyzer {}", tech_stack.as_str());
+    if !resolved[2].is_empty() {
+        echo.push_str(&format!(" \"{}\"", escape_double_quotes(&resolved[2])));
+    }
+    for token in &rest[1..] {
+        echo.push(' ');
+        echo.push_str(token);
+    }
+    eprintln!("{}", echo);
 
     Some(resolved)
+}
+
+/// Escape a string placed inside a double-quoted shell argument.
+fn escape_double_quotes(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Canonicalize analyzer argument forms before parsing.
@@ -296,10 +229,11 @@ fn resolve_raw_command(
 
     if resolved.is_none() {
         eprintln!(
-            "Error: no matching rule for command: {}\n\
+             "Error: no matching rule for command: {}\n\
              Only build tool commands from supported tech stacks are supported \
              (e.g. \"cargo check\", \"npm run lint\", \"go vet ./...\").\n\
-             Use 'analyzer run --stack <stack> \"<command>\"' to bypass classification.",
+             To analyze a custom command, define it under [commands] in the \
+             analyzer config (see 'analyzer config show').",
             first.trim()
         );
         return None;
@@ -472,7 +406,6 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
 /// them, which keeps a flag's value from being mistaken for a tech stack or a
 /// build-tool command.
 const VALUE_FLAGS: &[&str] = &[
-    "--stack",
     "--filter-paths",
     "--ignore-paths",
     "--output",
@@ -1292,19 +1225,19 @@ fn show_help() {
     println!();
     println!("Usage:");
     println!("  analyzer run \"<shell command>\" [analyzer-options]");
-    println!("  analyzer run --stack <tech-stack> \"<command>\" [analyzer-options]");
     println!("  analyzer config <show|init>");
     println!("  analyzer stats [--reset]");
     println!();
     println!("'run' is the only analysis entry point. The shell command is classified");
-    println!("automatically by the discover engine; pass --stack to bypass");
-    println!("classification and select the tech stack explicitly.");
+    println!("automatically by the discover engine; no tech-stack argument is");
+    println!("required. Unrecognized commands can be defined under [commands] in the");
+    println!("analyzer config file.");
     println!("Arguments after '--' are forwarded verbatim to the underlying tool.");
     println!("Unknown options after <command> are also forwarded, but a quoted command");
     println!("string is recommended when it contains spaces.");
     println!();
     println!("Subcommands:");
-    println!("  run        Classify a raw shell command (or use --stack) and analyze it");
+    println!("  run        Classify a raw shell command and analyze it");
     println!("  config     Show or initialize configuration");
     println!("  stats      Show persisted analysis tracking statistics");
     println!();
@@ -1313,7 +1246,7 @@ fn show_help() {
     println!("  1  Execution failed / no matching rule");
     println!("  2  Usage error (unknown subcommand, missing argument, unknown option)");
     println!();
-    println!("Tech Stacks (--stack values):");
+    println!("Tech Stacks (auto-classification targets):");
     println!("  cargo         Rust/Cargo projects            (aliases: rust)");
     println!("  cargo-nextest Rust nextest test framework    (aliases: nextest)");
     println!("  mypy          Python/Mypy projects");
@@ -1347,8 +1280,6 @@ fn show_help() {
     println!("Global Options:");
     println!("  -h, --help              Show this help message");
     println!("  -V, --version           Show version");
-    println!("  --stack <tech-stack>    Bypass command classification and select the");
-    println!("                          tech stack explicitly (must precede the command)");
     println!("  --filter-warnings       Filter out warnings, show only errors");
     println!("  --filter-paths <paths>  Include only paths matching these prefixes (comma-separated)");
     println!("  --ignore-paths <paths>  Drop issues from these path prefixes (comma-separated)");
@@ -1381,8 +1312,8 @@ fn show_help() {
     println!("  analyzer run \"sbt compile\"");
     println!("  analyzer run \"meson setup builddir\"");
     println!("  analyzer run \"ninja -C builddir\"");
-    println!("  analyzer run --stack mypy \"--strict .\" --format json");
-    println!("  analyzer run --stack cmake --build-dir build --log-file build.log");
+    println!("  analyzer run \"mypy --strict .\" --format json");
+    println!("  analyzer run \"cmake --build build\" --log-file build.log");
     println!();
     println!("Cargo Workspace Options:");
     println!("  --workspace             Analyze all workspace members");
@@ -1411,7 +1342,7 @@ fn show_help() {
     println!("  analyzer run \"cargo check --package my-crate\"");
     println!("  analyzer run \"cargo check --lib\"");
     println!("  analyzer run \"cargo check --bin my-app\"");
-    println!("  analyzer run --stack cargo \"check\" --tests --all-features");
+    println!("  analyzer run \"cargo check\" --tests --all-features");
     println!("  analyzer run \"cargo clippy --workspace --all-targets\"");
     println!();
     println!("C++ Build Options:");
@@ -1803,54 +1734,24 @@ mod tests {
         assert!(errors[0].contains("--format"));
     }
 
-    // ── extract_stack_override ─────────────────────────────────────
+    // ── run resolution echo ─────────────────────────────────────────
 
     #[test]
-    fn test_extract_stack_override_basic() {
-        let args = to_strings(&["--stack", "cargo", "check", "--format", "json"]);
-        let (stack, rest) = extract_stack_override(&args).unwrap();
-        assert_eq!(stack.as_deref(), Some("cargo"));
-        assert_eq!(rest, to_strings(&["check", "--format", "json"]));
+    fn test_escape_double_quotes_plain() {
+        assert_eq!(
+            escape_double_quotes("check --all-targets"),
+            "check --all-targets"
+        );
     }
 
     #[test]
-    fn test_extract_stack_override_none() {
-        let args = to_strings(&["cargo", "check"]);
-        let (stack, rest) = extract_stack_override(&args).unwrap();
-        assert!(stack.is_none());
-        assert_eq!(rest, to_strings(&["cargo", "check"]));
+    fn test_escape_double_quotes_escapes_inner_quotes_and_backslashes() {
+        assert_eq!(escape_double_quotes("a \"b\" c\\d"), "a \\\"b\\\" c\\\\d");
     }
 
     #[test]
-    fn test_extract_stack_override_rejects_after_command() {
-        let args = to_strings(&["cargo", "check", "--stack", "npm"]);
-        assert!(extract_stack_override(&args).is_err());
-    }
-
-    #[test]
-    fn test_extract_stack_override_missing_value() {
-        let args = to_strings(&["--stack"]);
-        assert!(extract_stack_override(&args).is_err());
-    }
-
-    #[test]
-    fn test_extract_stack_override_ignores_tokens_after_separator() {
-        let args = to_strings(&["check", "--", "--stack", "npm"]);
-        let (stack, rest) = extract_stack_override(&args).unwrap();
-        assert!(stack.is_none());
-        assert_eq!(rest, to_strings(&["check", "--", "--stack", "npm"]));
-    }
-
-    #[test]
-    fn test_extract_stack_override_flags_before_command() {
-        let args = to_strings(&["--stack", "cmake", "--build-dir", "out"]);
-        let (stack, rest) = extract_stack_override(&args).unwrap();
-        assert_eq!(stack.as_deref(), Some("cmake"));
-        assert_eq!(rest, to_strings(&["--build-dir", "out"]));
-    }
-
-    fn to_strings(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| s.to_string()).collect()
+    fn test_escape_double_quotes_empty() {
+        assert_eq!(escape_double_quotes(""), "");
     }
 
     // ── is_test_token ───────────────────────────────────────────────

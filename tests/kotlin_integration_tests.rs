@@ -229,9 +229,7 @@ fn test_cli_kotlin_log_pipeline() {
     let cli = Command::new(bin)
         .args([
             "run",
-            "--stack",
-            "kotlin",
-            "src/main/kotlin/com/example/Broken.kt",
+            "kotlinc src/main/kotlin/com/example/Broken.kt",
             "--log-file",
             raw_path.to_str().unwrap(),
             "--format",

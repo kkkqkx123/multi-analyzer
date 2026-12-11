@@ -13,11 +13,8 @@ This skill provides guidance on using the analyzer binary to analyze errors from
 # Auto-detect tech stack from raw shell command (primary usage)
 analyzer run "<raw_shell_command>" [options]
 
-# Bypass auto-classification and select the tech stack explicitly
-analyzer run --stack <tech-stack> "<command>" [options]
-
 # Analyze an existing build log file without executing the command
-analyzer run --stack <tech-stack> "<subcommand>" --log-file <path>
+analyzer run "<subcommand>" --log-file <path>
 ```
 
 Results are printed to **stdout** by default (like standard CLI tools).
@@ -27,14 +24,14 @@ Use `-o <file>` to write results to a file instead.
 
 | Subcommand | Description |
 | ---------- | ----------- |
-| `run` | Classify a raw shell command (or use `--stack`) and analyze it |
+| `run` | Classify a raw shell command and analyze it |
 | `config` | Show or initialize configuration file |
 | `stats` | Show analysis tracking statistics |
 
 `run` is the only analysis entry point. Direct `<tech-stack> <command>`
 invocation is not supported; wrap the command in `analyzer run "..."` instead.
 
-## Supported Tech Stacks (`--stack` values)
+## Supported Tech Stacks (auto-classification targets)
 
 | Tech Stack | Description | Aliases |
 | ---------- | ----------- | ------- |
@@ -140,24 +137,12 @@ analyzer run "msvc /Zs main.cpp"
 analyzer run "clang-format --dry-run --Werror main.cpp"
 ```
 
-### Explicit Stack Mode (--stack)
+### Constraints
 
-Use `--stack` when auto-classification cannot recognize the command or when
-the intent should be explicit. The command string is passed to the selected
-analyzer verbatim:
-
-```bash
-analyzer run --stack cargo "check" --all-targets
-analyzer run --stack mypy "--strict ." --format json
-analyzer run --stack npm "run lint" --format raw
-```
-
-**Constraints:**
-- Only build tool commands from supported tech stacks are supported on the
-  auto-classification path
+- Only build tool commands from supported tech stacks are supported
 - Shell builtins (`cd`, `ls`, `echo`, etc.) and general commands (`git`,
-  `curl`, etc.) are **not** supported (exit code 1) — use `--stack` for those
-  cases where an analyzer still applies
+  `curl`, etc.) are **not** supported (exit code 1); to analyze a custom
+  command, define it under `[commands]` in the analyzer config file
 - Compound commands (`&&`, `||`, `;`, `|`, `&`) — only the first segment is used
 - Environment variable prefixes (`ENV=val cmd`) are stripped automatically
 
@@ -167,13 +152,13 @@ Analyze a pre-existing build log (e.g. a saved CI or local build output) **witho
 
 ```bash
 # Analyze a saved CMake build log — cmake is never run
-analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
+analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
 
 # Works with any report format, filters, and output options
-analyzer run --stack cargo "check" --log-file cargo_check.log --filter-warnings --format json -o report.json
+analyzer run "cargo check" --log-file cargo_check.log --filter-warnings --format json -o report.json
 ```
 
-- `--stack` plus the command string are **not executed**; the command string is only used to synthesize the command string `<tech-stack> <subcommand>` so command-level TOML filters (e.g. `turbo.toml`) apply identically to the executing pipeline.
+- The command string is **not executed**; it is only used to synthesize the command string `<tech-stack> <subcommand>` so command-level TOML filters (e.g. `turbo.toml`) apply identically to the executing pipeline.
 - Log mode never reports a failed command: `exit_code` stays unset and `command_failed` stays `false`.
 - Files are read as UTF-8 and capped at 64 MiB (larger logs are truncated before analysis).
 - Reports are identical to executing-mode reports for the same text.
@@ -184,7 +169,6 @@ analyzer run --stack cargo "check" --log-file cargo_check.log --filter-warnings 
 | ------ | ----------- |
 | `-h, --help` | Show help message |
 | `-V, --version` | Show version |
-| `--stack <tech-stack>` | Bypass auto-classification and select the tech stack (must precede the command) |
 | `--filter-warnings` | Filter out all warnings, only show errors |
 | `--filter-paths <paths>` | Filter errors by file paths (comma-separated) |
 | `--ignore-paths <paths>` | Drop issues from these path prefixes (comma-separated) |

@@ -81,14 +81,15 @@ User Input → CLI Parsing (+ alias expansion) → Plugin Selection → Command 
 
 For `analyzer run "<raw shell command>"`, the discover engine first classifies
 the command with static rules, falling back to config-defined commands, then
-continues through the same pipeline. With `--stack <tech-stack>`, the raw
-command is used verbatim and classification is bypassed.
+continues through the same pipeline. No tech-stack argument is required;
+unrecognized commands are rejected with guidance to define the command under
+`[commands]` in the analyzer config.
 
 ## CLI Contract
 
 - Single analysis entry point: `analyzer run "<shell command>" [analyzer-options] [-- tool-args...]`.
-- `--stack <tech-stack>` bypasses classification and selects the stack
-  explicitly; it must precede the command string.
+- The tech stack is always resolved by classification (static rules +
+  config-defined commands); there is no `--stack` override.
 - `--` forwards every following token verbatim to the underlying tool.
 - Unknown options after `<command>` are forwarded instead of dropped.
 - `--long=value`, `-DNAME`, and `-I/path` are normalized before parsing.

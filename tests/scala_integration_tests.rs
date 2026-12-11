@@ -227,9 +227,7 @@ fn test_cli_scala_log_pipeline() {
     let cli = Command::new(bin)
         .args([
             "run",
-            "--stack",
-            "scala",
-            "src/main/scala/com/example/Broken.scala",
+            "scalac src/main/scala/com/example/Broken.scala",
             "--log-file",
             raw_path.to_str().unwrap(),
             "--format",

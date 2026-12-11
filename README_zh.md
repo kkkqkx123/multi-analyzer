@@ -14,7 +14,7 @@
   - Ruby: `rubocop`、`rspec`、`rake`、`rails`（解析器还支持 Minitest）
   - C/C++: `cmake`、`gcc`/`g++`、`clang`/`clang++`、`clang-check`、`clang-format`、`clang-tidy`、`include-what-you-use`、`msvc`/`cl`、`meson`、`ninja`
 - **插件化架构**：可轻松扩展支持新工具
-- **单一分析入口**：`analyzer run` 直接运行原始 shell 命令，自动识别技术栈；也可用 `--stack` 显式指定
+- **单一分析入口**：`analyzer run` 直接运行原始 shell 命令，自动识别技术栈，无需任何技术栈参数
 - **多种报告格式**：Markdown、JSON、HTML、Raw (管道分隔)、Raw JSON (JSON Lines)
 - **灵活过滤**：按警告或特定文件路径进行过滤
 - **已有日志分析**：直接分析已保存的构建日志文件（如 CI 或本地构建的完整输出），无需重新执行命令
@@ -38,11 +38,10 @@ cargo build --release
 
 ### 基本用法
 
-`run` 是唯一分析入口。原始 shell 命令由发现引擎自动分类；需要跳过分类时用 `--stack` 显式指定技术栈：
+`run` 是唯一分析入口。原始 shell 命令由发现引擎自动分类，无需任何技术栈参数：
 
 ```bash
 analyzer run "<shell command>" [analyzer-options]
-analyzer run --stack <tech-stack> "<command>" [analyzer-options]
 ```
 
 常用示例：
@@ -75,14 +74,11 @@ analyzer run "cmake --build build"
 analyzer run "gcc -fsyntax-only main.cpp"
 analyzer run "meson setup build"
 
-# 需要跳过自动分类时，显式指定技术栈
-analyzer run --stack cmake "--build build"
-
 # 分析已有的构建日志文件（不重新执行命令）
-analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
+analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
 
 # 与 analyzer 选项同名的工具参数放在 -- 之后
-analyzer run --stack cargo "check" -- --release
+analyzer run "cargo check" -- --release
 ```
 
 ### `analyzer run` — 唯一分析入口
@@ -101,14 +97,6 @@ analyzer run "mvn test -pl core"
 analyzer run "RUST_BACKTRACE=1 cargo test"
 ```
 
-当自动分类无法识别命令（或希望明确意图）时，用 `--stack` 绕过分类，命令字符串会原样传给指定技术栈的分析器：
-
-```bash
-analyzer run --stack cargo "check" --all-targets
-analyzer run --stack mypy "--strict ." --format json
-analyzer run --stack cmake --build-dir build --log-file build.log
-```
-
 退出码：
 - 0 — 成功识别并执行
 - 1 — 无匹配规则或执行失败
@@ -116,7 +104,6 @@ analyzer run --stack cmake --build-dir build --log-file build.log
 
 ### 选项
 
-- `--stack <tech-stack>`：跳过自动分类，显式指定技术栈（必须出现在命令字符串之前）
 - `--filter-warnings`：过滤所有警告，仅显示错误
 - `--filter-paths <paths>`：只保留路径匹配这些前缀的问题（逗号分隔）
 - `--ignore-paths <paths>`：丢弃路径匹配这些前缀的问题（逗号分隔，优先于 `--filter-paths`）
@@ -125,8 +112,8 @@ analyzer run --stack cmake --build-dir build --log-file build.log
 - `--stdout`：显式输出到 stdout（默认行为，保留以兼容旧脚本）
 - `--verbose`：输出完整问题列表；`-q, --quiet`：仅输出摘要
 - `--max-issues <N>`：只保留前 N 个问题
-- `--log-file <path>`：分析已存在的构建日志文件（如 `/tmp/zlm_build_warn.log`），不执行任何命令；需配合 `--stack <tech-stack>` 与命令字符串使用，command 用于匹配命令级过滤规则（如 turbo.toml）
-- `--`：其后的参数原样传给底层构建工具，不再被 analyzer 解析（例如 `analyzer run --stack cargo "check" -- --release`）
+- `--log-file <path>`：分析已存在的构建日志文件（如 `/tmp/zlm_build_warn.log`），不执行任何命令；需配合命令字符串使用，command 用于匹配命令级过滤规则（如 turbo.toml）
+- `--`：其后的参数原样传给底层构建工具，不再被 analyzer 解析（例如 `analyzer run "cargo check" -- --release`）
 
 `-V, --version` 输出版本号；`-v` 不再表示版本，会作为工具参数处理（例如 `analyzer run "pytest -v"`）。
 
@@ -134,7 +121,7 @@ analyzer run --stack cmake --build-dir build --log-file build.log
 
 - `<tech-stack> <command>` 直连调用方式已移除，统一使用 `analyzer run`；
 - `analyzer rewrite` 子命令已移除；
-- `[alias]` 仅在 `run` 自动分类路径中生效（命令字符串首 token 展开）；使用 `--stack` 时命令字符串不再做别名展开。
+- `[alias]` 仅在 `run` 自动分类路径中生效（命令字符串首 token 展开）。
 
 ### 环境变量
 
@@ -208,8 +195,8 @@ test_framework = "jest"
 
 命令别名的解析顺序为：
 
-1. 内置技术栈别名（`rust`、`mvn`、`g++`、`cl` 等，用于 `--stack` 取值）；
-2. `[alias]`：在 `run` 自动分类路径中，对命令字符串的首 token 做整串替换，递归上限 8 层；使用 `--stack` 时命令字符串不参与别名展开；
+1. 内置技术栈别名（`rust`、`mvn`、`g++`、`cl` 等，供分类规则匹配使用）；
+2. `[alias]`：在 `run` 自动分类路径中，对命令字符串的首 token 做整串替换，递归上限 8 层；
 3. `[commands]`：首 token 匹配 `key`，用 `exec` 替换并保留其余参数，`tech_stacks` 同时接受解析后的栈名与原始栈名。
 
 `--` 之后的参数不参与任何别名解析。

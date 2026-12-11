@@ -9,7 +9,6 @@ For quick start and common usage, see the main [SKILL.md](../SKILL.md).
 | ------ | ----------- |
 | `-h, --help` | Show help message |
 | `-V, --version` | Show version |
-| `--stack <tech-stack>` | Bypass auto-classification and select the tech stack (must precede the command string) |
 | `--filter-warnings` | Filter out all warnings, only show errors |
 | `--filter-paths <paths>` | Filter errors by file paths (comma-separated) |
 | `--ignore-paths <paths>` | Drop issues from these path prefixes (comma-separated) |
@@ -46,10 +45,10 @@ Analyze a pre-existing build log file (saved CI output, terminal capture, or log
 
 ```bash
 # Analyze a saved CMake build log — cmake is never run
-analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
+analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
 
 # Combined with report formats, filters, and output options
-analyzer run --stack clang "-fsyntax-only main.cpp" --log-file clang.log --filter-warnings --format json -o clang_report.json
+analyzer run "clang -fsyntax-only main.cpp" --log-file clang.log --filter-warnings --format json -o clang_report.json
 ```
 
 ### Behavior
@@ -97,24 +96,24 @@ analyzer run --stack clang "-fsyntax-only main.cpp" --log-file clang.log --filte
 
 ```bash
 # Workspace analysis
-analyzer run --stack cargo "check --workspace"
-analyzer run --stack cargo "check --package my-crate"
+analyzer run "cargo check --workspace"
+analyzer run "cargo check --package my-crate"
 
 # Target-specific analysis
-analyzer run --stack cargo "check --lib"
-analyzer run --stack cargo "check --bin my-app"
-analyzer run --stack cargo "check --tests --all-features"
-analyzer run --stack cargo "clippy --workspace --all-targets"
-analyzer run --stack cargo "check --package foo --features feat1 feat2"
+analyzer run "cargo check --lib"
+analyzer run "cargo check --bin my-app"
+analyzer run "cargo check --tests --all-features"
+analyzer run "cargo clippy --workspace --all-targets"
+analyzer run "cargo check --package foo --features feat1 feat2"
 
 # With output options
-analyzer run --stack cargo "test" --filter-warnings
-analyzer run --stack cargo "check" --format json -o report.json
+analyzer run "cargo test" --filter-warnings
+analyzer run "cargo check" --format json -o report.json
 ```
 
 ## C++ Build Options
 
-The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an empty command: when no command string is given, the command is assembled from the options below. When a command string is present it is passed through verbatim (e.g. `analyzer run --stack cmake "--build build"`).
+The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an empty command: when no command string is given, the command is assembled from the options below. When a command string is present it is passed through verbatim (e.g. `analyzer run "cmake --build build"`).
 
 | Option | Description |
 | ------ | ----------- |
@@ -131,23 +130,23 @@ The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an 
 
 ```bash
 # Build mode (default): cmake --build build
-analyzer run --stack cmake
-analyzer run --stack cmake --build-dir out
-analyzer run --stack cmake --build-dir out --target myapp
+analyzer run "cmake"
+analyzer run "cmake" --build-dir out
+analyzer run "cmake" --build-dir out --target myapp
 
 # Configure mode (triggered by --source-dir or --cmake-generator):
 # cmake -S . -B build -G "Unix Makefiles"
-analyzer run --stack cmake --source-dir . --build-dir build
-analyzer run --stack cmake --source-dir . --cmake-generator Ninja
+analyzer run "cmake" --source-dir . --build-dir build
+analyzer run "cmake" --source-dir . --cmake-generator Ninja
 ```
 
 ### GCC/Clang option-driven examples
 
 ```bash
 # g++ -Wall -Wextra -Wpedantic -fsyntax-only src/main.cpp
-analyzer run --stack gcc --target-files src/main.cpp
-analyzer run --stack gcc --target-files src/main.cpp --cpp-std c++17 -I include -DDEBUG
-analyzer run --stack clang --source-dir src --target-files main.cpp
+analyzer run "gcc" --target-files src/main.cpp
+analyzer run "gcc" --target-files src/main.cpp --cpp-std c++17 -I include -DDEBUG
+analyzer run "clang" --source-dir src --target-files main.cpp
 ```
 
 Note: for GCC/Clang/MSVC, `-I`, `-D`, `--cpp-std` and `--target-files` are always appended to the command, even when a subcommand is given.
@@ -162,14 +161,14 @@ The analyzer detects test subcommands (commands containing "test") and automatic
 
 ```bash
 # Run test analysis with framework detection
-analyzer run --stack cargo "test" --verbose
+analyzer run "cargo test" --verbose
 
 # Run with custom output format
 analyzer run "pytest -v" --format json -o test_report.json
 
 # Test analysis with config-defined framework
 # (.analyzer.toml: [tech_stacks.pnpm] test_framework = "vitest")
-analyzer run --stack pnpm "test" --verbose
+analyzer run "pnpm test" --verbose
 ```
 
 ## Configuration (Full Reference)
@@ -265,7 +264,7 @@ tech_stacks = ["cargo"]
 Then use them directly:
 
 ```bash
-analyzer run --stack npm "lint"
+analyzer run "lint"
 analyzer run "cargo ci"
 ```
 

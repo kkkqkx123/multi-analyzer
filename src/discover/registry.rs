@@ -214,7 +214,12 @@ fn classify_command_inner(
 
             let mut subcommand = fill_capture_refs(&subcommand, &captures);
 
-            if subcommand.is_empty() {
+            // An explicitly empty template means the rule has no subcommand
+            // (bare-command / option-driven mode): keep it empty instead of
+            // falling back to the full match. A non-empty template that
+            // produced an empty result (e.g. an unmatched capture group) is
+            // still recovered as the full match.
+            if subcommand.is_empty() && !rule.subcommand_template.is_empty() {
                 subcommand = full_match.as_str().to_string();
             }
 
@@ -359,7 +364,8 @@ pub fn classify_with_ruleset(raw_cmd: &str, rule_set: &rules::RuleSet) -> Classi
             let full_match = captures.get(0).unwrap();
             let subcommand = rule.subcommand_template.replace("{0}", full_match.as_str());
             let mut subcommand = fill_capture_refs(&subcommand, &captures);
-            if subcommand.is_empty() {
+            // Same empty-template semantics as classify_command_inner above.
+            if subcommand.is_empty() && !rule.subcommand_template.is_empty() {
                 subcommand = full_match.as_str().to_string();
             }
 

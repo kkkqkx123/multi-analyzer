@@ -17,8 +17,8 @@ Node.js, Python, Java, Go, .NET, Ruby and C/C++.
   - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`, `meson`, `ninja`
 - **Plugin-based Architecture**: Easily extendable for new tools
 - **Single analysis entry point**: `analyzer run` classifies raw shell commands
-  via static rules with config-defined command fallback; `--stack` bypasses
-  classification and selects the tech stack explicitly
+  via static rules with config-defined command fallback; no tech-stack
+  argument is required
 - **Multiple Report Formats**: Markdown, JSON, HTML, Raw, Raw-JSON
 - **Flexible Filtering**: Filter by warnings, file paths, regex noise patterns,
   with optional path/URL compression and line truncation
@@ -42,11 +42,10 @@ Pre-compiled release packages are provided for Windows users.
 ## Usage
 
 `run` is the single analysis entry point. The raw shell command is classified
-automatically by the discover engine; pass `--stack` to bypass classification.
+automatically by the discover engine; no tech-stack argument is required.
 
 ```bash
 analyzer run "<shell command>" [analyzer-options]
-analyzer run --stack <tech-stack> "<command>" [analyzer-options]
 ```
 
 ```bash
@@ -83,20 +82,15 @@ analyzer run "msvc /Zs main.cpp"
 analyzer run "meson setup build"
 analyzer run "ninja -C build"
 
-# Bypass classification with an explicit stack
-analyzer run --stack cmake "--build build"
-
 # Analyze an existing build log without re-running the command
-analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
+analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
 
 # Arguments after '--' are forwarded verbatim to the underlying tool
-analyzer run --stack cargo "check" -- --release
+analyzer run "cargo check" -- --release
 ```
 
 ### Options
 
-- `--stack <tech-stack>`: Bypass auto-classification and select the tech stack
-  explicitly (must precede the command string)
 - `--filter-warnings`: Filter out all warnings, only show errors
 - `--filter-paths <paths>`: Filter errors by file paths (comma-separated)
 - `--ignore-paths <paths>`: Drop issues from these path prefixes (comma-separated)
