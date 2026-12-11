@@ -4,8 +4,8 @@
 
 A multilingual build tool error analyzer with a plugin-based architecture. It
 classifies raw shell commands, executes the matching build/lint/test tool, parses
-its output, and produces filtered reports. Eight language ecosystems are
-supported through 24 registered analyzer instances.
+its output, and produces filtered reports. Ten language ecosystems are
+supported through 29 registered analyzer instances.
 
 ## Core Architecture
 
@@ -82,6 +82,18 @@ User Input → CLI Parsing (+ alias expansion) → Plugin Selection → Command 
 For `analyzer run "<raw shell command>"`, the discover engine first classifies
 the command with static rules, falling back to config-defined commands, then
 continues through the same pipeline.
+
+## CLI Contract
+
+- Direct form: `analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]`.
+- `--` forwards every following token verbatim to the underlying tool.
+- Unknown options after `<command>` are forwarded instead of dropped.
+- `--long=value`, `-DNAME`, and `-I/path` are normalized before parsing.
+- `-V/--version` prints the program version; `-v` is left for the tool.
+- `-o/--output` selects the report file; `-f/--format` selects the format.
+- Exit codes: `0` success, `1` execution failure/no rule, `2` usage error.
+- `analyzer stats` persists records under the state directory (`ANALYZER_STATE_FILE`
+  overrides the path) so it works across processes.
 
 ## Extending with New Plugins
 

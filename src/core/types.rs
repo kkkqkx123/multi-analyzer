@@ -221,6 +221,7 @@ impl AnalysisResult {
     pub fn filter_by_options(self, options: &AnalyzeOptions) -> Self {
         let needs_filtering = options.filter_warnings
             || !options.filter_paths.is_empty()
+            || !options.ignore_paths.is_empty()
             || options.max_issues.is_some();
 
         if !needs_filtering {
@@ -231,6 +232,14 @@ impl AnalysisResult {
         let max_issues = options.max_issues.unwrap_or(usize::MAX);
 
         for (file_path, issues) in self.issues_by_file {
+            if options
+                .ignore_paths
+                .iter()
+                .any(|prefix| file_path.contains(prefix))
+            {
+                continue;
+            }
+
             if !options.filter_paths.is_empty() {
                 let matches = options
                     .filter_paths
@@ -642,6 +651,9 @@ pub struct AnalyzeOptions {
     pub raw_tech_stack: Option<String>,
     pub filter_warnings: bool,
     pub filter_paths: Vec<String>,
+    /// Path prefixes whose issues are always dropped, regardless of
+    /// `filter_paths`. Sourced from `[filter].ignore_paths`.
+    pub ignore_paths: Vec<String>,
     pub noise_patterns: Vec<String>,
     pub keep_patterns: Vec<String>,
     pub max_output_lines: usize,
@@ -745,6 +757,7 @@ impl AnalyzeOptions {
             noise_patterns: config.filter.noise_patterns.clone(),
             keep_patterns: config.filter.keep_patterns.clone(),
             filter_paths: config.filter.filter_paths.clone(),
+            ignore_paths: config.filter.ignore_paths.clone(),
             success_short_circuit: config.report.success_short_circuit,
             ..AnalyzeOptions::default()
         };
@@ -1084,6 +1097,31 @@ mod types_tests {
         };
         let filtered = r.filter_by_options(&opts);
         assert_eq!(filtered.total_issues, 1);
+    }
+
+    #[test]
+    fn test_filter_by_options_ignore_paths() {
+        let mut r = AnalysisResult::new();
+        r.add_issue(Issue::new(
+            IssueLevel::Error,
+            "e1",
+            Location::new("src/a.rs"),
+        ));
+        r.add_issue(Issue::new(
+            IssueLevel::Error,
+            "e2",
+            Location::new("vendor/b.rs"),
+        ));
+        let opts = AnalyzeOptions {
+            ignore_paths: vec!["vendor".to_string()],
+            ..Default::default()
+        };
+        let filtered = r.filter_by_options(&opts);
+        assert_eq!(filtered.total_issues, 1);
+        assert!(filtered
+            .errors()
+            .iter()
+            .all(|issue| issue.location.file_path == "src/a.rs"));
     }
 
     #[test]

@@ -41,56 +41,56 @@ cargo build --release
 
 ```bash
 # 指定技术栈和子命令
-analyzer <tech-stack> <subcommand> [options]
+analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]
 
 # 直接运行原始命令（自动识别技术栈）
-analyzer run <shell_command> [options]
+analyzer run "<shell command>" [analyzer-options]
 
 # 预览原始命令对应的 analyzer 命令（不执行）
-analyzer rewrite <shell_command>
+analyzer rewrite "<shell command>" [analyzer-options]
 
 # 分析 Rust 项目
-analyzer cargo check
-analyzer cargo clippy
-analyzer cargo test
+analyzer cargo "check"
+analyzer cargo "clippy"
+analyzer cargo "test"
 
 # 分析 Python/Mypy 项目
-analyzer mypy check
-analyzer mypy --strict
+analyzer mypy "check"
+analyzer mypy "--strict ."
 
 # 分析 Node.js 项目
-analyzer npm lint
-analyzer npm type-check
-analyzer npm audit
+analyzer npm "run lint"
+analyzer npm "run type-check"
+analyzer npm "audit"
 
 # 分析 Java/Maven 项目
-analyzer maven compile
-analyzer maven test
+analyzer maven "compile"
+analyzer maven "test"
 
 # 分析 Java/Gradle 项目
-analyzer gradle compile
-analyzer gradle test
+analyzer gradle "compile"
+analyzer gradle "test"
 
 # 分析 Go 项目
-analyzer go build
-analyzer go test
-analyzer go vet
+analyzer go "build"
+analyzer go "test"
+analyzer go "vet ./..."
 
 # 分析 Python/Pytest
 analyzer pytest
 
 # 分析 C++/CMake 项目
-analyzer cpp cmake configure
-analyzer cpp cmake build
+analyzer cmake "configure"
+analyzer cmake "build"
 
 # 分析 C++/GCC 项目
-analyzer cpp gcc compile
+analyzer gcc "compile"
 
 # 分析 C++/Clang 项目
-analyzer cpp clang compile
+analyzer clang "compile"
 
 # 分析 C++/MSVC 项目
-analyzer cpp msvc compile
+analyzer msvc "compile"
 
 # 分析 C++/Meson 项目
 analyzer meson "setup build"
@@ -98,6 +98,9 @@ analyzer meson "compile -C build"
 
 # 分析 C++/Ninja 项目
 analyzer ninja "-C build"
+
+# 与 analyzer 选项同名的工具参数放在 -- 之后
+analyzer cargo check -- --release
 
 # 分析已有的构建日志文件（不重新执行命令）
 analyzer cmake "--build build" --log-file /tmp/zlm_build_warn.log
@@ -131,24 +134,35 @@ analyzer run "RUST_BACKTRACE=1 cargo test"
 ```bash
 # 输出转换后的命令
 analyzer rewrite "cargo check --all-targets"
-# 输出: analyzer cargo "check" --all-targets
+# 输出: analyzer cargo "check --all-targets"
 
 analyzer rewrite "npm run lint"
 # 输出: analyzer npm "run lint"
+
+# 命令后的 analyzer 选项会保留在预览中
+analyzer rewrite "cargo check" --format json
+# 输出: analyzer cargo "check" --format json
 ```
 
 退出码：
 - 0 — 成功转换（命令打印到 stdout）
 - 1 — 无匹配规则（无输出）
+- 2 — 缺少命令等用法错误
 
 ### 选项
 
 - `--filter-warnings`：过滤所有警告，仅显示错误
-- `--filter-paths <paths>`：按文件路径过滤错误（逗号分隔）
-- `--output <file>`：指定输出文件路径（默认：analysis_report.md）
-- `--format <format>`：指定报告格式：`markdown`、`json`、`html`、`raw`、`raw-json`
-- `--stdout`：将报告输出到标准输出而非写入文件
-- `--log-file <path>`：分析已存在的构建日志文件（如 `/tmp/zlm_build_warn.log`），不执行任何命令；需与 `<tech-stack> <subcommand>` 一起使用，subcommand 用于匹配命令级过滤规则（如 turbo.toml）
+- `--filter-paths <paths>`：只保留路径匹配这些前缀的问题（逗号分隔）
+- `--ignore-paths <paths>`：丢弃路径匹配这些前缀的问题（逗号分隔，优先于 `--filter-paths`）
+- `-o, --output <file>`：指定输出文件；不指定时默认输出到 stdout
+- `-f, --format <format>`：指定报告格式：`markdown`、`json`、`html`、`raw`、`raw-json`
+- `--stdout`：显式输出到 stdout（默认行为，保留以兼容旧脚本）
+- `--verbose`：输出完整问题列表；`-q, --quiet`：仅输出摘要
+- `--max-issues <N>`：只保留前 N 个问题
+- `--log-file <path>`：分析已存在的构建日志文件（如 `/tmp/zlm_build_warn.log`），不执行任何命令；需与 `<tech-stack> <command>` 一起使用，command 用于匹配命令级过滤规则（如 turbo.toml）
+- `--`：其后的参数原样传给底层构建工具，不再被 analyzer 解析（例如 `analyzer cargo check -- --release`）
+
+`-V, --version` 输出版本号；`-v` 不再表示版本，会作为工具参数处理（例如 `analyzer pytest "-v"`）。
 
 ### 环境变量
 
@@ -192,9 +206,10 @@ Raw JSON 格式输出示例：
 ```toml
 version = "1.0"
 
-[global]
-default_format = "markdown"
-filter_warnings = false
+[report]
+format = "markdown"
+verbosity = "normal"
+success_short_circuit = true
 
 # 命令别名：analyzer cc 等价于 analyzer cargo check
 [alias]
@@ -206,17 +221,26 @@ description = "运行 TypeScript 类型检查器"
 tech_stacks = ["npm", "pnpm", "yarn"]
 
 [filter]
-path_keep_segments = 2   # 大于 0 时，将绝对路径缩短为末 N 段
-shorten_urls = true      # 将长 URL 缩短为 scheme://host/.../末段
-filter_paths = ["src"]   # 按路径前缀过滤问题
+path_keep_segments = 2          # 大于 0 时，将绝对路径缩短为末 N 段
+shorten_urls = true             # 将长 URL 缩短为 scheme://host/.../末段
+filter_paths = ["src"]          # 只保留这些路径前缀的问题
+ignore_paths = ["target", "vendor"]  # 丢弃这些路径前缀的问题
 
-[tech_stack.npm]
+[tech_stacks.npm]
 test_framework = "jest"
 ```
 
 配置按 **全局 → 二进制目录 → 项目 → 环境变量 → CLI** 的优先级逐层覆盖。
 二进制目录配置层为 `<可执行文件目录>/analyzer.toml`，便于随二进制分发组织级默认配置。
 加载时会进行语义校验（正则合法性、命令引用等），问题以告警形式输出到 stderr。
+
+命令别名的解析顺序为：
+
+1. 内置技术栈别名（`rust`、`mvn`、`g++`、`cl` 等）；
+2. `[alias]`：首 token 整串替换，递归上限 8 层；
+3. `[commands]`：首 token 匹配 `key`，用 `exec` 替换并保留其余参数，`tech_stacks` 同时接受解析后的栈名与用户输入的原始栈名。
+
+`--` 之后的参数不参与任何别名解析。
 
 ## 报告输出
 

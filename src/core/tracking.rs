@@ -3,11 +3,15 @@
 //! Records timing, success rate, and issue counts for each analysis run.
 //! Provides aggregated statistics for monitoring and optimization.
 
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
+use serde::{Deserialize, Serialize};
+
 /// A single analysis run record.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct AnalysisRecord {
     pub tech_stack: String,
     pub command: String,
@@ -94,12 +98,48 @@ impl Tracker {
         }
     }
 
+    /// Load persisted records from the state file, keeping the newest
+    /// `MAX_RECORDS` entries when the file holds more.
+    fn load() -> Self {
+        let mut tracker = Self::new();
+        if let Some(path) = storage_path() {
+            if let Ok(records) = load_records(&path) {
+                tracker.replace_records(records);
+            }
+        }
+        tracker
+    }
+
+    fn replace_records(&mut self, records: Vec<AnalysisRecord>) {
+        self.records = records;
+        if self.records.len() > MAX_RECORDS {
+            let excess = self.records.len() - MAX_RECORDS;
+            self.records.drain(0..excess);
+        }
+        self.next_index = if self.records.len() >= MAX_RECORDS {
+            0
+        } else {
+            self.records.len()
+        };
+    }
+
     fn record(&mut self, record: AnalysisRecord) {
         if self.records.len() < MAX_RECORDS {
             self.records.push(record);
         } else {
             self.records[self.next_index] = record;
             self.next_index = (self.next_index + 1) % MAX_RECORDS;
+        }
+        self.save();
+    }
+
+    /// Persist the current records. Failures are reported once and never abort
+    /// the analysis run.
+    fn save(&self) {
+        if let Some(path) = storage_path() {
+            if let Err(e) = save_records(&path, &self.records) {
+                warn_persistence_failure(&e);
+            }
         }
     }
 
@@ -124,10 +164,62 @@ impl Tracker {
     }
 }
 
-/// Thread-safe tracking state.
+/// Location of the persisted tracking file.
+///
+/// `ANALYZER_STATE_FILE` overrides the default (useful for tests and for
+/// sandboxes). Unit tests never touch the real user state directory.
+fn storage_path() -> Option<PathBuf> {
+    if let Ok(path) = std::env::var("ANALYZER_STATE_FILE") {
+        if !path.trim().is_empty() {
+            return Some(PathBuf::from(path));
+        }
+    }
+    if cfg!(test) {
+        return None;
+    }
+    dirs::state_dir()
+        .or_else(dirs::data_local_dir)
+        .map(|dir| dir.join("analyzer").join("stats.json"))
+}
+
+/// Read records from `path`. A missing file is an empty history, not an error.
+fn load_records(path: &Path) -> std::io::Result<Vec<AnalysisRecord>> {
+    match std::fs::read_to_string(path) {
+        Ok(text) => serde_json::from_str(&text)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e)),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Vec::new()),
+        Err(e) => Err(e),
+    }
+}
+
+/// Persist records to `path` atomically (write temp file, then rename).
+fn save_records(path: &Path, records: &[AnalysisRecord]) -> std::io::Result<()> {
+    if let Some(parent) = path.parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent)?;
+        }
+    }
+    let text = serde_json::to_string_pretty(records)
+        .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    let tmp = path.with_extension("json.tmp");
+    std::fs::write(&tmp, text)?;
+    std::fs::rename(&tmp, path)
+}
+
+fn warn_persistence_failure(error: &std::io::Error) {
+    static WARNED: AtomicBool = AtomicBool::new(false);
+    if !WARNED.swap(true, Ordering::Relaxed) {
+        eprintln!(
+            "Warning: failed to persist analysis statistics: {}",
+            error
+        );
+    }
+}
+
+/// Thread-safe tracking state, loaded from disk on first access.
 fn tracker() -> &'static Mutex<Tracker> {
     static TRACKER: OnceLock<Mutex<Tracker>> = OnceLock::new();
-    TRACKER.get_or_init(|| Mutex::new(Tracker::new()))
+    TRACKER.get_or_init(|| Mutex::new(Tracker::load()))
 }
 
 /// Timing guard that records a measurement on drop.
@@ -188,10 +280,11 @@ pub fn records() -> Vec<AnalysisRecord> {
         .unwrap_or_default()
 }
 
-/// Reset all tracking data.
+/// Reset all tracking data (memory and persisted state).
 pub fn reset() {
     if let Ok(mut t) = tracker().lock() {
         *t = Tracker::new();
+        t.save();
     }
 }
 

@@ -11,6 +11,7 @@
 ///   classify_command → Classification::Matched    (command recognized)
 ///   classify_command → Classification::Unmatched  (no rule matched)
 use std::collections::HashMap;
+use std::sync::OnceLock;
 
 use regex::Regex;
 
@@ -170,6 +171,31 @@ pub fn classify_command_with_config(
     classify_command_inner(raw_cmd, Some(commands))
 }
 
+/// A rule paired with its compiled regex.
+struct CompiledRule {
+    index: usize,
+    regex: Regex,
+}
+
+/// Compile the static rule table once and reuse the regexes for every
+/// classification. Invalid patterns are reported once and then skipped.
+fn compiled_rules() -> &'static [CompiledRule] {
+    static COMPILED: OnceLock<Vec<CompiledRule>> = OnceLock::new();
+    COMPILED.get_or_init(|| {
+        let mut compiled = Vec::with_capacity(rules::RULES.len());
+        for (index, rule) in rules::RULES.iter().enumerate() {
+            match Regex::new(&format!("(?i){}", rule.pattern)) {
+                Ok(regex) => compiled.push(CompiledRule { index, regex }),
+                Err(e) => eprintln!(
+                    "Warning: failed to compile regex pattern '{}': {}",
+                    rule.pattern, e
+                ),
+            }
+        }
+        compiled
+    })
+}
+
 fn classify_command_inner(
     raw_cmd: &str,
     commands: Option<&HashMap<String, CommandConfig>>,
@@ -177,19 +203,11 @@ fn classify_command_inner(
     let cleaned = strip_env_prefixes(raw_cmd);
 
     // Stage 1: static RULES table
-    for (idx, rule) in rules::RULES.iter().enumerate() {
-        let regex = match Regex::new(&format!("(?i){}", rule.pattern)) {
-            Ok(r) => r,
-            Err(e) => {
-                eprintln!(
-                    "Warning: failed to compile regex pattern '{}': {}",
-                    rule.pattern, e
-                );
-                continue;
-            }
-        };
+    for compiled in compiled_rules() {
+        let rule = &rules::RULES[compiled.index];
+        let idx = compiled.index;
 
-        if let Some(captures) = regex.captures(cleaned) {
+        if let Some(captures) = compiled.regex.captures(cleaned) {
             let full_match = captures.get(0).unwrap();
 
             let subcommand = rule.subcommand_template.replace("{0}", full_match.as_str());
@@ -735,7 +753,7 @@ mod tests {
         assert!(matches!(
             result,
             Classification::Matched {
-                tech_stack: TechStack::Cargo,
+                tech_stack: TechStack::Nextest,
                 ..
             }
         ));
@@ -750,7 +768,7 @@ mod tests {
         assert!(matches!(
             result,
             Classification::Matched {
-                tech_stack: TechStack::Cargo,
+                tech_stack: TechStack::Nextest,
                 ..
             }
         ));

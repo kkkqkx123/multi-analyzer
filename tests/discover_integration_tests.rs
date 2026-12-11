@@ -116,19 +116,19 @@ fn test_cargo_fmt() {
 
 #[test]
 fn test_cargo_nextest_run() {
-    let r = assert_classified_as("cargo nextest run", "cargo");
+    let r = assert_classified_as("cargo nextest run", "cargo-nextest");
     assert_subcommand(&r, "nextest run");
 }
 
 #[test]
 fn test_cargo_nextest_list() {
-    let r = assert_classified_as("cargo nextest list", "cargo");
+    let r = assert_classified_as("cargo nextest list", "cargo-nextest");
     assert_subcommand(&r, "nextest list");
 }
 
 #[test]
 fn test_cargo_nextest_archive() {
-    let r = assert_classified_as("cargo nextest archive", "cargo");
+    let r = assert_classified_as("cargo nextest archive", "cargo-nextest");
     assert_subcommand(&r, "nextest archive");
 }
 

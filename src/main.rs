@@ -23,12 +23,18 @@ use analyzer::{
     discover, plugins,
 };
 
+/// Exit code used when the command line itself is malformed (unknown
+/// subcommand/tech stack, missing argument, unknown option).
+const EXIT_USAGE: i32 = 2;
+/// Exit code used when analysis or the underlying tool command failed.
+const EXIT_FAILURE: i32 = 1;
+
 fn main() {
     let args: Vec<String> = env::args().collect();
 
     if args.len() < 2 {
         show_help();
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     }
 
     // Capture the original first token so the supportability check below is
@@ -73,11 +79,15 @@ fn main() {
         match resolve_run_args(&args, &config) {
             Some(resolved) => resolved,
             // resolve_run_args already reported the reason.
-            None => std::process::exit(1),
+            None => std::process::exit(EXIT_FAILURE),
         }
     } else {
         args
     };
+
+    // Normalize `--opt=value` and concatenated short options before parsing so
+    // every downstream stage sees a single canonical representation.
+    let args = normalize_cli_args(args);
 
     // Direct/resolved mode: the first token must be a supported tech stack.
     // An unknown first token (neither a known subcommand nor a valid tech
@@ -104,6 +114,62 @@ fn main() {
     run_orchestrator(tech_stack, options, &config);
 }
 
+/// Canonicalize analyzer argument forms before parsing.
+///
+/// Supports the common GNU-style spellings:
+///   `--format=json`  -> `["--format", "json"]`
+///   `-DDEBUG`        -> `["-D", "DEBUG"]`
+///   `-I/usr/include` -> `["-I", "/usr/include"]`
+///
+/// Only known value-taking options are split. Unknown `--foo=bar` tokens are
+/// left untouched so they can be forwarded to the underlying tool.
+fn normalize_cli_args(args: Vec<String>) -> Vec<String> {
+    let mut normalized = Vec::with_capacity(args.len());
+    let mut passthrough = false;
+
+    for arg in args {
+        // Tokens after `--` are forwarded verbatim and must not be rewritten.
+        if passthrough {
+            normalized.push(arg);
+            continue;
+        }
+        if arg == "--" {
+            passthrough = true;
+            normalized.push(arg);
+            continue;
+        }
+
+        if let Some((flag, value)) = arg.split_once('=') {
+            if flag.starts_with("--") && flag_takes_value(flag) && is_known_analyzer_flag(flag) {
+                normalized.push(flag.to_string());
+                normalized.push(value.to_string());
+                continue;
+            }
+        }
+
+        if !arg.starts_with("--") {
+            if let Some(rest) = arg.strip_prefix("-D") {
+                if !rest.is_empty() {
+                    normalized.push("-D".to_string());
+                    normalized.push(rest.to_string());
+                    continue;
+                }
+            }
+            if let Some(rest) = arg.strip_prefix("-I") {
+                if !rest.is_empty() {
+                    normalized.push("-I".to_string());
+                    normalized.push(rest.to_string());
+                    continue;
+                }
+            }
+        }
+
+        normalized.push(arg);
+    }
+
+    normalized
+}
+
 /// Resolve `analyzer run "<raw command>"` into the equivalent direct-mode
 /// argument vector: `analyzer <tech-stack> "<subcommand>" [options]`.
 ///
@@ -113,7 +179,7 @@ fn resolve_run_args(args: &[String], config: &config::AppConfig) -> Option<Vec<S
         Some(cmd) if !cmd.trim().is_empty() => cmd,
         _ => {
             eprintln!("Error: 'run' requires a command, e.g. analyzer run \"cargo check\"");
-            return None;
+            std::process::exit(EXIT_USAGE);
         }
     };
 
@@ -139,21 +205,56 @@ fn handle_rewrite(args: &[String], config: &config::AppConfig) {
         Some(cmd) if !cmd.trim().is_empty() => cmd,
         _ => {
             eprintln!("Error: 'rewrite' requires a command, e.g. analyzer rewrite \"cargo check\"");
-            std::process::exit(1);
+            std::process::exit(EXIT_USAGE);
         }
     };
 
     let Some((tech_stack, subcommand, extra_args)) = resolve_raw_command(raw_cmd, config) else {
-        std::process::exit(1);
+        std::process::exit(EXIT_FAILURE);
     };
 
     let mut command = subcommand;
     for extra in extra_args {
         command.push(' ');
-        command.push_str(&extra);
+        command.push_str(&shell_quote(&extra));
     }
 
-    println!("analyzer {} \"{}\"", tech_stack.as_str(), command);
+    // Preserve analyzer options that followed the raw command so the preview
+    // matches the invocation a user would paste back into the shell.
+    let mut line = format!(
+        "analyzer {} \"{}\"",
+        tech_stack.as_str(),
+        escape_double_quotes(&command)
+    );
+    for extra in args.iter().skip(3) {
+        line.push(' ');
+        line.push_str(&shell_quote(extra));
+    }
+
+    println!("{}", line);
+}
+
+/// Quote one shell token so it survives a copy/paste round-trip.
+fn shell_quote(token: &str) -> String {
+    if token.is_empty() {
+        return "''".to_string();
+    }
+    let plain = token.chars().all(|c| {
+        c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.' | '/' | ':' | '=' | '+' | ',')
+    });
+    if plain {
+        token.to_string()
+    } else {
+        format!(
+            "\"{}\"",
+            token.replace('\\', "\\\\").replace('"', "\\\"")
+        )
+    }
+}
+
+/// Escape a string placed inside an already double-quoted shell argument.
+fn escape_double_quotes(value: &str) -> String {
+    value.replace('\\', "\\\\").replace('"', "\\\"")
 }
 
 /// Shared resolution step for `run` and `rewrite`.
@@ -193,13 +294,13 @@ fn handle_config(args: &[String]) {
     if args.len() < 3 {
         eprintln!("Error: missing config subcommand");
         eprintln!("Usage: analyzer config <show|init>");
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     }
     match args[2].as_str() {
         "show" => {
             if let Err(e) = config::AppConfig::show_config() {
                 eprintln!("Error showing config: {}", e);
-                std::process::exit(1);
+                std::process::exit(EXIT_FAILURE);
             }
         }
         "init" => {
@@ -209,20 +310,26 @@ fn handle_config(args: &[String]) {
                 }
                 Err(e) => {
                     eprintln!("Error creating default config: {}", e);
-                    std::process::exit(1);
+                    std::process::exit(EXIT_FAILURE);
                 }
             }
         }
         other => {
             eprintln!("Error: unknown config subcommand '{}'", other);
             eprintln!("Usage: analyzer config <show|init>");
-            std::process::exit(1);
+            std::process::exit(EXIT_USAGE);
         }
     }
 }
 
 fn handle_stats(args: &[String]) {
-    let reset = args.len() > 2 && (args[2] == "--reset" || args[2] == "reset");
+    if args.len() > 2 && args[2] != "--reset" && args[2] != "reset" {
+        eprintln!("Error: unknown stats option '{}'", args[2]);
+        eprintln!("Usage: analyzer stats [--reset]");
+        std::process::exit(EXIT_USAGE);
+    }
+
+    let reset = args.len() > 2;
     if reset {
         core::tracking::reset();
         println!("Tracking data reset.");
@@ -268,7 +375,7 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
         None => {
             eprintln!("Error: Unknown tech stack '{}'", tech_stack.as_str());
             eprintln!("Supported: {}", registry.list().join(", "));
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     };
 
@@ -298,7 +405,15 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
         }
     }
 
-    if is_test_command {
+    // A test-looking subcommand does not imply test-analysis support: Gradle
+    // `test` under the Kotlin/Scala stacks has no TestAnalyzer. Only take the
+    // test path when the analyzer actually supports it, otherwise fall back to
+    // build analysis instead of aborting.
+    let test_capable = analyzer
+        .as_test_analyzer()
+        .is_some_and(|ta| ta.supports_test());
+
+    if is_test_command && test_capable {
         // Resolve test framework from config
         let ts_str = tech_stack.as_str();
         if let Some(framework) = config.test_framework_for(ts_str) {
@@ -309,6 +424,12 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
         // Run test analysis
         run_test_analysis(analyzer, &options);
     } else {
+        if is_test_command && !options.verbosity.is_minimal() {
+            eprintln!(
+                "Note: test analysis is unavailable for {}; falling back to build analysis",
+                analyzer.name()
+            );
+        }
         // Run regular analysis
         run_analysis(analyzer, &options);
     }
@@ -327,11 +448,11 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
 /// build-tool command.
 const VALUE_FLAGS: &[&str] = &[
     "--filter-paths",
+    "--ignore-paths",
     "--output",
     "-o",
-    "--file",
-    "-f",
     "--format",
+    "-f",
     "--max-issues",
     "--log-file",
     // Cargo workspace / target / feature selection
@@ -361,7 +482,7 @@ const SWITCH_FLAGS: &[&str] = &[
     "--help",
     "-h",
     "--version",
-    "-v",
+    "-V",
     "--filter-warnings",
     "--verbose",
     "--quiet",
@@ -391,6 +512,17 @@ fn flag_takes_value(flag: &str) -> bool {
     VALUE_FLAGS.contains(&flag)
 }
 
+/// Split a comma-separated option value, trimming whitespace and dropping
+/// empty entries.
+fn split_csv(value: &str) -> Vec<String> {
+    value
+        .split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(ToString::to_string)
+        .collect()
+}
+
 /// Populate `options` from the analyzer flags found in `args[start_index..]`.
 ///
 /// Positional arguments, unknown flags and build-tool arguments are ignored —
@@ -409,16 +541,24 @@ fn parse_options_from_args(
 
     while i < args.len() {
         let arg = args[i].as_str();
-        // Only value-taking flags look ahead; a missing value is tolerated.
+        // Only value-taking flags look ahead. A missing value (or a following
+        // known flag) is reported instead of silently swallowing the next
+        // token, which could otherwise consume the tech stack or the command.
         let value = if flag_takes_value(arg) {
-            args.get(i + 1)
+            match args.get(i + 1) {
+                Some(v) if !is_known_analyzer_flag(v) => Some(v),
+                _ => {
+                    errors.push(format!("Option '{}' requires a value", arg));
+                    None
+                }
+            }
         } else {
             None
         };
 
         match arg {
             // Control flow, handled by the caller.
-            "--help" | "-h" | "--version" | "-v" => {}
+            "--help" | "-h" | "--version" | "-V" => {}
 
             // === General Options ===
             "--filter-warnings" => options.filter_warnings = true,
@@ -428,10 +568,15 @@ fn parse_options_from_args(
             "--no-short-circuit" => options.success_short_circuit = false,
             "--filter-paths" => {
                 if let Some(v) = value {
-                    options.filter_paths = v.split(',').map(|s| s.trim().to_string()).collect();
+                    options.filter_paths = split_csv(v);
                 }
             }
-            "--output" | "-o" | "--file" | "-f" => {
+            "--ignore-paths" => {
+                if let Some(v) = value {
+                    options.ignore_paths = split_csv(v);
+                }
+            }
+            "--output" | "-o" => {
                 if let Some(v) = value {
                     options.output_file = Some(v.clone());
                     // An explicit output path overrides the stdout default,
@@ -439,7 +584,7 @@ fn parse_options_from_args(
                     options.stdout_only = false;
                 }
             }
-            "--format" => {
+            "--format" | "-f" => {
                 if let Some(v) = value {
                     match v.parse() {
                         Ok(format) => options.report_format = format,
@@ -575,6 +720,7 @@ fn parse_options_from_args(
 fn parse_arguments(args: &[String], config: &config::AppConfig) -> (TechStack, AnalyzeOptions) {
     let mut tech_stack_str = String::new();
     let mut command_str = String::new();
+    let mut tool_args: Vec<String> = Vec::new();
     // Seed options from configuration file, then let CLI args override
     let mut options = AnalyzeOptions::from_config(config);
 
@@ -584,31 +730,40 @@ fn parse_arguments(args: &[String], config: &config::AppConfig) -> (TechStack, A
         for err in &errors {
             eprintln!("Error: {}", err);
         }
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     }
 
     // Phase 2: control-flow flags and positional arguments.
+    //
+    // Anything after `--` is forwarded verbatim to the underlying tool. An
+    // unknown option after the command is forwarded as well, which fixes the
+    // previous behavior of silently dropping tool arguments such as
+    // `cargo check --release`.
     let mut i = 1;
+    let mut passthrough = false;
     while i < args.len() {
         let arg = args[i].as_str();
+
+        if passthrough {
+            tool_args.push(arg.to_string());
+            i += 1;
+            continue;
+        }
+
+        if arg == "--" {
+            passthrough = true;
+            i += 1;
+            continue;
+        }
 
         match arg {
             "--help" | "-h" => {
                 show_help();
                 std::process::exit(0);
             }
-            "--version" | "-v" => {
-                if tech_stack_str.is_empty() {
-                    println!("analyzer 0.2.0");
-                    std::process::exit(0);
-                }
-                // If -v appears after a tech stack, treat it as a command argument
-                // (e.g. "analyzer pytest -v" should pass -v to pytest, not --version)
-                if command_str.is_empty() {
-                    command_str = arg.to_string();
-                }
-                i += 1;
-                continue;
+            "--version" | "-V" if tech_stack_str.is_empty() => {
+                println!("analyzer {}", env!("CARGO_PKG_VERSION"));
+                std::process::exit(0);
             }
             _ => {}
         }
@@ -625,11 +780,21 @@ fn parse_arguments(args: &[String], config: &config::AppConfig) -> (TechStack, A
             } else if command_str.is_empty() {
                 // Collect the full command string
                 command_str = arg.to_string();
+            } else {
+                // Extra positional arguments belong to the tool command.
+                tool_args.push(arg.to_string());
             }
-        } else if !tech_stack_str.is_empty() && command_str.is_empty() {
-            // Unknown flag after tech stack → treat as command
-            // This handles: analyzer mypy "--strict ."
+        } else if tech_stack_str.is_empty() {
+            eprintln!("Error: unknown option '{}' before the tech stack", arg);
+            eprintln!("Run 'analyzer --help' to see supported options.");
+            std::process::exit(EXIT_USAGE);
+        } else if command_str.is_empty() {
+            // Unknown flag after tech stack → treat as command.
+            // This handles: analyzer mypy --strict, analyzer pytest -v
             command_str = arg.to_string();
+        } else {
+            // Unknown flag after the command is forwarded to the tool.
+            tool_args.push(arg.to_string());
         }
 
         i += 1;
@@ -638,14 +803,23 @@ fn parse_arguments(args: &[String], config: &config::AppConfig) -> (TechStack, A
     if tech_stack_str.is_empty() {
         eprintln!("Error: No tech stack specified");
         show_help();
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     }
 
     // Parse tech stack
     let tech_stack: TechStack = tech_stack_str.parse().unwrap_or_else(|e| {
         eprintln!("Error: {}", e);
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     });
+
+    if !tool_args.is_empty() {
+        if command_str.is_empty() {
+            command_str = tool_args.join(" ");
+        } else {
+            command_str.push(' ');
+            command_str.push_str(&tool_args.join(" "));
+        }
+    }
 
     // C++ analyzers have a sensible default command and can be driven purely
     // by options (e.g. `analyzer cmake --build-dir out`, `analyzer gcc
@@ -654,41 +828,171 @@ fn parse_arguments(args: &[String], config: &config::AppConfig) -> (TechStack, A
     if command_str.is_empty() && !tech_stack.allows_default_command() {
         eprintln!("Error: No command specified");
         show_help();
-        std::process::exit(1);
+        std::process::exit(EXIT_USAGE);
     }
 
     // Keep the raw tech stack string (as typed, e.g. "rails"/"ruby") so
     // plugins can reconstruct full tool commands from aliases.
     options.raw_tech_stack = Some(tech_stack_str.clone());
 
-    // Look up command aliases in config.commands
-    if !config.commands.is_empty() {
-        if let Some(cmd_config) = config.commands.get(&command_str) {
-            // Check if the command is restricted to specific tech stacks
-            if cmd_config.tech_stacks.is_empty() || cmd_config.tech_stacks.contains(&tech_stack_str)
-            {
-                eprintln!(
-                    "Using configured command '{}' for alias '{}'",
-                    cmd_config.exec, command_str
-                );
-                command_str = cmd_config.exec.clone();
-            }
-        }
-    }
-
-    // Resolve script names to actual frameworks via tech_stacks config
-    if let Some(resolved) = config.resolve_script(&tech_stack_str, &command_str) {
-        eprintln!(
-            "Resolved script '{}' to framework '{}' via tech_stacks.{}",
-            command_str, resolved, tech_stack_str
-        );
-        command_str = resolved;
-    }
+    apply_configured_commands(&mut command_str, &tech_stack, &tech_stack_str, config);
+    apply_configured_script(&mut command_str, &tech_stack_str, config);
 
     if !command_str.is_empty() {
         options.subcommand = Some(SubCommand::new(command_str));
     }
+
+    warn_inapplicable_options(tech_stack, &options);
+
     (tech_stack, options)
+}
+
+/// Replace the leading command token with a `[commands]` entry when it
+/// matches. Trailing arguments are preserved so `type-check --foo` keeps
+/// `--foo`, and `tech_stacks` is compared against both the resolved stack name
+/// and the raw alias typed by the user.
+fn apply_configured_commands(
+    command_str: &mut String,
+    tech_stack: &TechStack,
+    raw_stack: &str,
+    config: &config::AppConfig,
+) {
+    if config.commands.is_empty() || command_str.is_empty() {
+        return;
+    }
+
+    let head = command_str
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    if head.is_empty() {
+        return;
+    }
+
+    let entry = config
+        .commands
+        .get(&head)
+        .or_else(|| config.commands.get(&head.to_lowercase()));
+    let Some(cmd_config) = entry else {
+        return;
+    };
+
+    let stack_matches = cmd_config.tech_stacks.is_empty()
+        || cmd_config.tech_stacks.iter().any(|name| {
+            name.eq_ignore_ascii_case(tech_stack.as_str()) || name.eq_ignore_ascii_case(raw_stack)
+        });
+    if !cmd_config.enabled || !stack_matches {
+        return;
+    }
+
+    let rest = command_str
+        .strip_prefix(&head)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    eprintln!(
+        "Using configured command '{}' for alias '{}'",
+        cmd_config.exec, head
+    );
+    *command_str = if rest.is_empty() {
+        cmd_config.exec.clone()
+    } else {
+        format!("{} {}", cmd_config.exec, rest)
+    };
+}
+
+/// Resolve the leading command token through `[tech_stacks].scripts`.
+fn apply_configured_script(
+    command_str: &mut String,
+    raw_stack: &str,
+    config: &config::AppConfig,
+) {
+    if command_str.is_empty() {
+        return;
+    }
+    let head = command_str
+        .split_whitespace()
+        .next()
+        .unwrap_or("")
+        .to_string();
+    let Some(resolved) = config.resolve_script(raw_stack, &head) else {
+        return;
+    };
+    let rest = command_str
+        .strip_prefix(&head)
+        .unwrap_or("")
+        .trim()
+        .to_string();
+    eprintln!(
+        "Resolved script '{}' to framework '{}' via tech_stacks.{}",
+        head, resolved, raw_stack
+    );
+    *command_str = if rest.is_empty() {
+        resolved
+    } else {
+        format!("{} {}", resolved, rest)
+    };
+}
+
+fn is_cpp_stack(stack: TechStack) -> bool {
+    matches!(
+        stack,
+        TechStack::CMake
+            | TechStack::Gcc
+            | TechStack::Clang
+            | TechStack::ClangCheck
+            | TechStack::ClangFormat
+            | TechStack::ClangTidy
+            | TechStack::IncludeWhatYouUse
+            | TechStack::Msvc
+            | TechStack::Meson
+            | TechStack::Ninja
+    )
+}
+
+/// Emit a warning when Cargo/C++-specific options are supplied for a stack
+/// that cannot consume them. This replaces the previous silent ignore.
+fn warn_inapplicable_options(stack: TechStack, options: &AnalyzeOptions) {
+    let cargo_specific = options.workspace
+        || !options.package.is_empty()
+        || !options.exclude.is_empty()
+        || options.lib
+        || !options.bin.is_empty()
+        || options.bins
+        || !options.test.is_empty()
+        || options.tests
+        || !options.example.is_empty()
+        || options.examples
+        || !options.bench.is_empty()
+        || options.benches
+        || options.all_targets
+        || !options.features.is_empty()
+        || options.all_features
+        || options.no_default_features;
+
+    if cargo_specific && !matches!(stack, TechStack::Cargo | TechStack::Nextest) {
+        eprintln!(
+            "Warning: Cargo-specific options were supplied for '{}' and will be ignored",
+            stack.as_str()
+        );
+    }
+
+    let cpp_specific = options.source_dir.is_some()
+        || options.build_dir.is_some()
+        || options.cmake_generator.is_some()
+        || options.target.is_some()
+        || !options.target_files.is_empty()
+        || !options.include_paths.is_empty()
+        || !options.defines.is_empty()
+        || options.cpp_standard.is_some();
+
+    if cpp_specific && !is_cpp_stack(stack) {
+        eprintln!(
+            "Warning: C++-specific options were supplied for '{}' and will be ignored",
+            stack.as_str()
+        );
+    }
 }
 
 /// Convert AnalyzeOptions to ReportOptions
@@ -710,22 +1014,34 @@ fn to_report_options(
 
 /// Determine whether a subcommand is a test command.
 ///
-/// Test detection is token-based rather than a raw substring scan: the
-/// subcommand is split on whitespace and each token is matched against
-/// test-family keywords. This keeps file paths like `fmt_test.cpp` or flags
-/// like `--test` from being mistaken for a test subcommand, while still
-/// recognizing `test`, `nextest ...`, and pytest-style `tests/` targets.
+/// Detection is token-based: exact `test`/`tests`/`nextest`, pytest-style
+/// `tests/` targets, and Gradle-style task names such as `testDebugUnitTest`.
+/// File names (`fmt_test.cpp`) and assignments are rejected so they are not
+/// mistaken for test invocations.
 fn is_test_subcommand(subcommand: &Option<SubCommand>) -> bool {
-    subcommand.as_ref().is_some_and(|cmd| {
-        cmd.as_str()
-            .split_whitespace()
-            .any(|token| {
-                let lower = token.to_lowercase();
-                lower == "test"
-                    || lower.starts_with("test")
-                    || lower.contains("nextest")
-            })
-    })
+    subcommand
+        .as_ref()
+        .is_some_and(|cmd| cmd.as_str().split_whitespace().any(is_test_token))
+}
+
+fn is_test_token(token: &str) -> bool {
+    let lower = token.to_lowercase();
+    if matches!(lower.as_str(), "test" | "tests" | "nextest") {
+        return true;
+    }
+    if lower.starts_with("tests/") || lower.starts_with("./tests/") {
+        return true;
+    }
+    // Paths, file names, and assignments are never test subcommands.
+    if lower.contains('.')
+        || lower.contains('_')
+        || lower.contains('=')
+        || lower.contains('/')
+        || lower.starts_with('-')
+    {
+        return false;
+    }
+    lower.starts_with("test") || lower.contains("nextest")
 }
 
 fn run_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOptions) {
@@ -761,7 +1077,7 @@ fn run_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOptions) {
         Ok(analysis) => emit_report(analysis, analyzer, options),
         Err(e) => {
             eprintln!("Analysis failed: {}", e);
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     }
 }
@@ -810,7 +1126,7 @@ fn emit_report(
         Ok(r) => r,
         Err(e) => {
             eprintln!("Failed to generate report: {}", e);
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     };
 
@@ -824,7 +1140,7 @@ fn emit_report(
 
         if let Err(e) = reporter.write_to_file(&report, Path::new(output_path)) {
             eprintln!("Failed to write report: {}", e);
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
 
         eprintln!("Report written to: {}", output_path);
@@ -836,7 +1152,7 @@ fn emit_report(
     // Propagate the underlying command failure so CI can rely on the exit
     // status (e.g. `dotnet build` / `dotnet format` return non-zero).
     if result.command_failed {
-        std::process::exit(1);
+        std::process::exit(EXIT_FAILURE);
     }
 }
 
@@ -846,20 +1162,20 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
         Some(ta) => ta,
         None => {
             eprintln!("Error: Test analysis not supported for {}", analyzer.name());
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     };
 
     if !test_analyzer.supports_test() {
         eprintln!("Error: Test analysis not supported for {}", analyzer.name());
-        std::process::exit(1);
+        std::process::exit(EXIT_FAILURE);
     }
 
     let test_parser = match test_analyzer.test_parser() {
         Some(parser) => parser,
         None => {
             eprintln!("Error: Test output parser not available for {}", analyzer.name());
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     };
 
@@ -879,7 +1195,7 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
             Ok(raw) => raw,
             Err(e) => {
                 eprintln!("Test analysis failed: {}", e);
-                std::process::exit(1);
+                std::process::exit(EXIT_FAILURE);
             }
         };
         let clean = core::strip_ansi(&raw);
@@ -893,7 +1209,7 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
             Ok(output) => output,
             Err(e) => {
                 eprintln!("Test analysis failed: {}", e);
-                std::process::exit(1);
+                std::process::exit(EXIT_FAILURE);
             }
         }
     };
@@ -920,7 +1236,7 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
         Ok(r) => r,
         Err(e) => {
             eprintln!("Failed to generate report: {}", e);
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
     };
 
@@ -933,7 +1249,7 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
 
         if let Err(e) = reporter.write_to_file(&report, Path::new(output_path)) {
             eprintln!("Failed to write report: {}", e);
-            std::process::exit(1);
+            std::process::exit(EXIT_FAILURE);
         }
 
         eprintln!("Test report written to: {}", output_path);
@@ -941,7 +1257,7 @@ fn run_test_analysis(analyzer: &dyn core::BuildAnalyzer, options: &AnalyzeOption
 
     // A failing test run or a failed command must be visible to CI.
     if !test_result.all_passed() {
-        std::process::exit(1);
+        std::process::exit(EXIT_FAILURE);
     }
 }
 
@@ -949,17 +1265,27 @@ fn show_help() {
     println!("analyzer - Multi-language build tool error analyzer");
     println!();
     println!("Usage:");
-    println!("  analyzer <tech-stack> <command> [options]");
+    println!("  analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]");
+    println!("  analyzer run \"<shell command>\" [analyzer-options]");
+    println!("  analyzer rewrite \"<shell command>\" [analyzer-options]");
+    println!("  analyzer config <show|init>");
+    println!("  analyzer stats [--reset]");
+    println!();
+    println!("Arguments after '--' are forwarded verbatim to the underlying tool.");
+    println!("Unknown options after <command> are also forwarded, but a quoted command");
+    println!("string is recommended when it contains spaces.");
     println!();
     println!("Subcommands:");
     println!("  run        Auto-detect the tech stack from a raw shell command and analyze it");
     println!("  rewrite    Print the equivalent analyzer command without executing it");
     println!("  config     Show or initialize configuration");
-    println!("  stats      Show analysis tracking statistics");
+    println!("  stats      Show persisted analysis tracking statistics");
     println!();
     println!("Exit codes:");
     println!("  0  Success");
     println!("  1  Execution failed / no matching rule");
+    println!("  2  Usage error (unknown subcommand or tech stack, missing argument,");
+    println!("     unknown option before the tech stack)");
     println!();
     println!("Tech Stacks:");
     println!("  cargo         Rust/Cargo projects            (aliases: rust)");
@@ -984,24 +1310,25 @@ fn show_help() {
     println!("  cmake         C++/CMake projects             (aliases: cmake-build)");
     println!("  gcc           C++/GCC projects               (aliases: g++)");
     println!("  clang         C++/Clang projects             (aliases: clang++)");
+    println!("  clang-check   C++/Clang static analyzer      (aliases: clangcheck)");
     println!("  clang-format  C++/ClangFormat formatter      (aliases: cpp-format)");
+    println!("  clang-tidy    C++/ClangTidy linter           (aliases: clangtidy, tidy)");
+    println!("  include-what-you-use  C++/IWYU analyzer      (aliases: iwyu)");
     println!("  msvc          C++/MSVC projects              (aliases: cl)");
     println!("  meson         C++/Meson build system         (aliases: meson-build)");
     println!("  ninja         C++/Ninja build executor       (aliases: ninja-build)");
     println!();
-    println!("The <command> is passed directly to the build tool.");
-    println!("Use quotes for commands with spaces.");
-    println!();
     println!("Global Options:");
     println!("  -h, --help              Show this help message");
-    println!("  -v, --version           Show version");
+    println!("  -V, --version           Show version");
     println!("  --filter-warnings       Filter out warnings, show only errors");
-    println!("  --filter-paths <paths>  Filter by file paths (comma-separated)");
+    println!("  --filter-paths <paths>  Include only paths matching these prefixes (comma-separated)");
+    println!("  --ignore-paths <paths>  Drop issues from these path prefixes (comma-separated)");
     println!("  --verbose               Show all issues without truncation");
     println!("  -q, --quiet             Minimal output (summary only)");
-    println!("  -o, --output, -f <file> Write the report to a file instead of stdout");
-    println!("  --stdout                No-op; stdout is the default");
-    println!("  --format <format>       Report format: markdown, json, html, raw, raw-json (default: markdown)");
+    println!("  -o, --output <file>     Write the report to a file instead of stdout");
+    println!("  -f, --format <format>   Report format: markdown, json, html, raw, raw-json (default: markdown)");
+    println!("  --stdout                Write to stdout (the default; kept for compatibility)");
     println!("  --no-short-circuit      Disable success short-circuit (always show full report)");
     println!("  --max-issues <N>        Limit analysis to the first N issues (default: unlimited)");
     println!("  --log-file <source>     Analyze an existing log instead of executing the command.");
@@ -1011,6 +1338,7 @@ fn show_help() {
     println!("  analyzer cargo \"check\"");
     println!("  analyzer cargo \"clippy --all-targets\"");
     println!("  analyzer cargo \"test\" --filter-warnings");
+    println!("  analyzer cargo check -- --release");
     println!("  analyzer npm \"run lint\"");
     println!("  analyzer npm \"run typecheck\"");
     println!("  analyzer pnpm \"exec tsc --noEmit\"");
@@ -1126,7 +1454,9 @@ mod tests {
     #[test]
     fn test_is_known_analyzer_flag_version() {
         assert!(is_known_analyzer_flag("--version"));
-        assert!(is_known_analyzer_flag("-v"));
+        assert!(is_known_analyzer_flag("-V"));
+        // `-v` is reserved for the underlying tool (e.g. `pytest -v`).
+        assert!(!is_known_analyzer_flag("-v"));
     }
 
     #[test]
@@ -1354,5 +1684,168 @@ mod tests {
         // Options should remain default
         assert!(!opts.filter_warnings);
         assert_eq!(opts.verbosity, Verbosity::Normal);
+    }
+
+    // ── normalize_cli_args ──────────────────────────────────────────
+
+    #[test]
+    fn test_normalize_long_option_equals_form() {
+        let args = vec![
+            "analyzer".to_string(),
+            "--format=json".to_string(),
+            "cargo".to_string(),
+        ];
+        assert_eq!(
+            normalize_cli_args(args),
+            vec!["analyzer", "--format", "json", "cargo"]
+        );
+    }
+
+    #[test]
+    fn test_normalize_unknown_equals_form_unchanged() {
+        let args = vec!["--release=true".to_string()];
+        assert_eq!(normalize_cli_args(args), vec!["--release=true"]);
+    }
+
+    #[test]
+    fn test_normalize_concatenated_define_and_include() {
+        let args = vec![
+            "-DDEBUG".to_string(),
+            "-I/usr/include".to_string(),
+            "-D".to_string(),
+        ];
+        assert_eq!(
+            normalize_cli_args(args),
+            vec!["-D", "DEBUG", "-I", "/usr/include", "-D"]
+        );
+    }
+
+    #[test]
+    fn test_normalize_keeps_attached_double_dash_tokens() {
+        let args = vec!["--define=FOO=1".to_string()];
+        assert_eq!(
+            normalize_cli_args(args),
+            vec!["--define", "FOO=1"]
+        );
+    }
+
+    #[test]
+    fn test_normalize_leaves_tokens_after_separator_untouched() {
+        let args = vec![
+            "--".to_string(),
+            "--format=json".to_string(),
+            "-DDEBUG".to_string(),
+        ];
+        assert_eq!(
+            normalize_cli_args(args),
+            vec!["--", "--format=json", "-DDEBUG"]
+        );
+    }
+
+    // ── flag metadata ───────────────────────────────────────────────
+
+    #[test]
+    fn test_format_flag_uses_short_f() {
+        assert!(is_known_analyzer_flag("-f"));
+        assert!(flag_takes_value("-f"));
+        assert!(!is_known_analyzer_flag("--file"));
+    }
+
+    #[test]
+    fn test_ignore_paths_flag_is_value_flag() {
+        assert!(is_known_analyzer_flag("--ignore-paths"));
+        assert!(flag_takes_value("--ignore-paths"));
+    }
+
+    #[test]
+    fn test_parse_options_from_args_ignore_paths() {
+        let args = vec![
+            "--ignore-paths".to_string(),
+            "target,vendor".to_string(),
+        ];
+        let mut opts = AnalyzeOptions::default();
+        parse_options_from_args(&args, 0, &mut opts);
+        assert_eq!(opts.ignore_paths, vec!["target", "vendor"]);
+    }
+
+    #[test]
+    fn test_parse_options_from_args_missing_value_reports_error() {
+        let args = vec!["--format".to_string()];
+        let mut opts = AnalyzeOptions::default();
+        let errors = parse_options_from_args(&args, 0, &mut opts);
+        assert_eq!(errors.len(), 1);
+        assert!(errors[0].contains("--format"));
+    }
+
+    // ── is_test_token ───────────────────────────────────────────────
+
+    #[test]
+    fn test_is_test_token_gradle_task() {
+        assert!(is_test_token("testDebugUnitTest"));
+        assert!(is_test_token("test-ci"));
+    }
+
+    #[test]
+    fn test_is_test_token_pytest_target() {
+        assert!(is_test_token("tests/"));
+        assert!(is_test_token("./tests/unit"));
+    }
+
+    #[test]
+    fn test_is_test_token_rejects_files_and_flags() {
+        assert!(!is_test_token("test_utils.py"));
+        assert!(!is_test_token("fmt_test.cpp"));
+        assert!(!is_test_token("--test"));
+        assert!(!is_test_token("contest"));
+    }
+
+    // ── configured commands ─────────────────────────────────────────
+
+    fn command_config(exec: &str, stacks: &[&str], enabled: bool) -> config::modules::CommandConfig {
+        config::modules::CommandConfig {
+            exec: exec.to_string(),
+            description: None,
+            tech_stacks: stacks.iter().map(|s| s.to_string()).collect(),
+            enabled,
+        }
+    }
+
+    #[test]
+    fn test_apply_configured_commands_matches_head_and_keeps_rest() {
+        let mut config = config::AppConfig::default();
+        config.commands.insert(
+            "type-check".to_string(),
+            command_config("npm run typecheck", &["npm"], true),
+        );
+
+        let mut command = "type-check --watch".to_string();
+        apply_configured_commands(&mut command, &TechStack::Npm, "npm", &config);
+        assert_eq!(command, "npm run typecheck --watch");
+    }
+
+    #[test]
+    fn test_apply_configured_commands_respects_tech_stack() {
+        let mut config = config::AppConfig::default();
+        config.commands.insert(
+            "type-check".to_string(),
+            command_config("npm run typecheck", &["cargo"], true),
+        );
+
+        let mut command = "type-check".to_string();
+        apply_configured_commands(&mut command, &TechStack::Npm, "npm", &config);
+        assert_eq!(command, "type-check");
+    }
+
+    #[test]
+    fn test_apply_configured_commands_skips_disabled() {
+        let mut config = config::AppConfig::default();
+        config.commands.insert(
+            "type-check".to_string(),
+            command_config("npm run typecheck", &["npm"], false),
+        );
+
+        let mut command = "type-check".to_string();
+        apply_configured_commands(&mut command, &TechStack::Npm, "npm", &config);
+        assert_eq!(command, "type-check");
     }
 }

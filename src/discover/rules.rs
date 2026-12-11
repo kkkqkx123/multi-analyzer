@@ -84,7 +84,7 @@ pub const RUST_RULES: &[CommandRule] = &[
     },
     CommandRule {
         pattern: r"^cargo\s+nextest\s+(run|list|archive)\b",
-        tech_stack: TechStack::Cargo,
+        tech_stack: TechStack::Nextest,
         subcommand_template: "nextest {1}",
         prefixes: &["cargo"],
         category: "Rust",
@@ -421,7 +421,7 @@ pub const RULES: &[CommandRule] = &[
     },
     CommandRule {
         pattern: r"^cargo\s+nextest\s+(run|list|archive)\b",
-        tech_stack: TechStack::Cargo,
+        tech_stack: TechStack::Nextest,
         subcommand_template: "nextest {1}",
         prefixes: &["cargo"],
         category: "Rust",

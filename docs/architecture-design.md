@@ -241,39 +241,55 @@ impl PluginRegistry {
 ### 3.1 命令格式
 
 ```bash
-# 基本格式
-analyzer <tech-stack> [options]
-
-# 示例
-analyzer cargo --full
-analyzer cargo --minimal --filter-warnings
-analyzer maven --filter-paths src/main/java
-analyzer npm --full
-analyzer mypy --filter-warnings
-analyzer go --full
+analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]
+analyzer run "<shell command>" [analyzer-options]
+analyzer rewrite "<shell command>" [analyzer-options]
+analyzer config <show|init>
+analyzer stats [--reset]
 ```
+
+`<command>` 是传给底层工具的完整命令字符串（含空格时需加引号）。
+`--` 之后的参数原样传给底层工具；命令之后无法识别的选项也会透传。
+与 analyzer 自身选项同名的工具参数（如 Cargo 的 `--target`、`--test`）应放在
+`--` 之后，以避免被 analyzer 解析。
 
 ### 3.2 全局选项
 
 ```
 Global Options:
   -h, --help              显示帮助信息
-  -v, --version           显示版本信息
-  -o, --output <FILE>     指定输出文件路径
-  -f, --format <FORMAT>   报告格式: markdown, json, html [默认: markdown]
-  --detect                自动检测项目类型
+  -V, --version           显示版本信息（-v 保留给底层工具）
+  -o, --output <FILE>     指定输出文件（缺省输出到 stdout）
+  -f, --format <FORMAT>   报告格式: markdown, json, html, raw, raw-json
+  --stdout                显式输出到 stdout（默认行为）
+  --filter-warnings       过滤警告，仅显示错误
+  --filter-paths <PATHS>  只保留路径前缀匹配的问题（逗号分隔）
+  --ignore-paths <PATHS>  丢弃路径前缀匹配的问题（逗号分隔）
+  --log-file <SOURCE>     分析已有日志，不执行命令
+  --max-issues <N>        限制保留的问题数量
+  --verbose / -q          详细 / 最小输出
 ```
 
 ### 3.3 分析选项
 
-```
-Analyze Options:
-  --full                  完整分析模式（运行所有检查）
-  --minimal               最小分析模式（仅基本检查）
-  --filter-warnings       过滤警告，仅显示错误
-  --filter-paths <PATHS>  按路径过滤（逗号分隔）
-  --no-cache              禁用缓存
-```
+Cargo 专属选项：`--workspace`、`-p/--package`、`--exclude`、`--lib`、
+`--bin`、`--bins`、`--test`、`--tests`、`--example`、`--examples`、
+`--bench`、`--benches`、`--all-targets`、`--features`、`--all-features`、
+`--no-default-features`。
+
+C++ 专属选项：`--source-dir`、`--build-dir`、`--cmake-generator`、
+`--target`、`--target-files`、`-I/--include-path`、`-D/--define`、
+`--cpp-std`。
+
+将专属选项用于不匹配的技术栈时会输出告警。
+
+### 3.4 退出码
+
+| 退出码 | 含义 |
+| ------ | ---- |
+| 0 | 成功 |
+| 1 | 执行失败或无匹配规则 |
+| 2 | 用法错误（未知子命令/技术栈、缺参数、未知选项） |
 
 ## 4. 各技术栈实现细节
 
@@ -584,31 +600,33 @@ impl BuildAnalyzer for GoAnalyzer {
 ### 6.1 配置文件格式 (.analyzer.toml)
 
 ```toml
-[global]
+version = "1.0"
+
+[report]
 format = "markdown"
-output = "analysis_report.md"
-cache = true
+verbosity = "normal"
+success_short_circuit = true
 
-[cargo]
-enabled = true
-default_mode = "check"  # check, test, clippy
+[filter]
+filter_paths = ["src"]
+ignore_paths = ["target", "vendor"]
+path_keep_segments = 2
+shorten_urls = true
 
-[maven]
-enabled = true
-goals = ["compile", "test"]
+[alias]
+cc = "cargo check"
 
-[npm]
-enabled = true
-package_manager = "npm"  # npm, pnpm, yarn
+[commands.type-check]
+exec = "npm run typecheck"
+tech_stacks = ["npm", "pnpm", "yarn"]
 
-[mypy]
-enabled = true
-strict = false
-
-[go]
-enabled = true
-linter = "golangci-lint"  # build, golangci-lint
+[tech_stacks.npm]
+test_framework = "jest"
 ```
+
+配置字段以 `src/config/modules/` 中的结构体为准；未知字段会被 serde 忽略，
+因此拼写错误的配置项不会生效。输出路径不属于配置文件，只能通过
+`-o/--output` 在命令行指定。
 
 ## 7. 扩展指南
 
