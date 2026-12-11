@@ -226,6 +226,8 @@ fn test_cli_scala_log_pipeline() {
     let bin = env!("CARGO_BIN_EXE_analyzer");
     let cli = Command::new(bin)
         .args([
+            "run",
+            "--stack",
             "scala",
             "src/main/scala/com/example/Broken.scala",
             "--log-file",

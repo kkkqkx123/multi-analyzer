@@ -228,6 +228,8 @@ fn test_cli_kotlin_log_pipeline() {
     let bin = env!("CARGO_BIN_EXE_analyzer");
     let cli = Command::new(bin)
         .args([
+            "run",
+            "--stack",
             "kotlin",
             "src/main/kotlin/com/example/Broken.kt",
             "--log-file",

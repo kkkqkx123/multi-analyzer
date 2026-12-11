@@ -16,9 +16,9 @@ Node.js, Python, Java, Go, .NET, Ruby and C/C++.
   - Ruby: `rubocop`, `rspec`, `rake`, `rails` (parser also handles Minitest)
   - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`, `meson`, `ninja`
 - **Plugin-based Architecture**: Easily extendable for new tools
-- **Command auto-detection**: `analyzer run` classifies raw shell commands via
-  static rules with config-defined command fallback
-- **Command aliases**: expand short aliases (e.g. `cc = "cargo check"`) before parsing
+- **Single analysis entry point**: `analyzer run` classifies raw shell commands
+  via static rules with config-defined command fallback; `--stack` bypasses
+  classification and selects the tech stack explicitly
 - **Multiple Report Formats**: Markdown, JSON, HTML, Raw, Raw-JSON
 - **Flexible Filtering**: Filter by warnings, file paths, regex noise patterns,
   with optional path/URL compression and line truncation
@@ -41,69 +41,70 @@ Pre-compiled release packages are provided for Windows users.
 
 ## Usage
 
+`run` is the single analysis entry point. The raw shell command is classified
+automatically by the discover engine; pass `--stack` to bypass classification.
+
 ```bash
-# Basic usage - free-form commands
-analyzer <tech-stack> "<full command>"
+analyzer run "<shell command>" [analyzer-options]
+analyzer run --stack <tech-stack> "<command>" [analyzer-options]
+```
 
+```bash
 # Analyze Rust project
-analyzer cargo "check"
-analyzer cargo "clippy --all-targets"
-analyzer cargo "test"
+analyzer run "cargo check"
+analyzer run "cargo clippy --all-targets"
+analyzer run "cargo test"
 
-# Analyze Python/Mypy project
-analyzer mypy "--show-column-numbers ."
-analyzer mypy "--strict ."
-
-# Analyze Python/Pytest
-analyzer pytest "-v"
-analyzer pytest "-v --tb=short"
+# Analyze Python project
+analyzer run "mypy --show-column-numbers ."
+analyzer run "mypy --strict ."
+analyzer run "pytest -v --tb=short"
 
 # Analyze Node.js project
-analyzer npm "run lint"
-analyzer npm "run typecheck"
-analyzer npm "audit"
-analyzer pnpm "run lint"
-analyzer pnpm "run typecheck"
-analyzer yarn "run lint"
+analyzer run "npm run lint"
+analyzer run "npm run typecheck"
+analyzer run "pnpm audit"
+analyzer run "yarn lint"
 
-# Analyze Java/Maven project
-analyzer maven "compile -q"
-analyzer maven "test"
-
-# Analyze Java/Gradle project
-analyzer gradle "compileJava --quiet"
-analyzer gradle "test"
+# Analyze Java project
+analyzer run "mvn compile -q"
+analyzer run "gradle test"
 
 # Analyze Go project
-analyzer go "build ./..."
-analyzer go "vet ./..."
-analyzer go "test -v ./..."
+analyzer run "go build ./..."
+analyzer run "go vet ./..."
+analyzer run "go test -v ./..."
 
-# Analyze C++ project with CMake
-analyzer cmake "--build build"
+# Analyze C++ project
+analyzer run "cmake --build build"
+analyzer run "gcc -fsyntax-only main.cpp"
+analyzer run "clang -fsyntax-only main.cpp"
+analyzer run "msvc /Zs main.cpp"
+analyzer run "meson setup build"
+analyzer run "ninja -C build"
 
-# Analyze C++ project with GCC
-analyzer gcc "-fsyntax-only main.cpp"
+# Bypass classification with an explicit stack
+analyzer run --stack cmake "--build build"
 
-# Analyze C++ project with Clang
-analyzer clang "-fsyntax-only main.cpp"
+# Analyze an existing build log without re-running the command
+analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
 
-# Analyze C++ project with MSVC
-analyzer msvc "/Zs main.cpp"
-
-# Analyze C++ project with Meson
-analyzer meson "setup build"
-analyzer meson "compile -C build"
-
-# Analyze C++ project with Ninja
-analyzer ninja "-C build"
+# Arguments after '--' are forwarded verbatim to the underlying tool
+analyzer run --stack cargo "check" -- --release
 ```
 
 ### Options
 
+- `--stack <tech-stack>`: Bypass auto-classification and select the tech stack
+  explicitly (must precede the command string)
 - `--filter-warnings`: Filter out all warnings, only show errors
 - `--filter-paths <paths>`: Filter errors by file paths (comma-separated)
-- `--output <file>`: Specify output file path (default: analysis_report.md)
+- `--ignore-paths <paths>`: Drop issues from these path prefixes (comma-separated)
+- `-o, --output <file>`: Specify output file path (default: stdout)
+- `-f, --format <format>`: Report format: markdown, json, html, raw, raw-json
+- `--log-file <source>`: Analyze an existing log (path, `-` for stdin, or
+  `env:VAR`) instead of executing the command
+- `--`: Forward all following arguments verbatim to the underlying tool
 
 ## Configuration
 
@@ -123,7 +124,8 @@ path_keep_segments = 2   # > 0 shortens absolute paths to last N segments
 shorten_urls = true
 filter_paths = ["src"]
 
-# Short aliases: `analyzer cc` behaves like `analyzer cargo check`
+# Short aliases: `analyzer run "cc"` behaves like `analyzer run "cargo check"`
+# (applies on the auto-classification path only)
 [alias]
 cc = "cargo check"
 

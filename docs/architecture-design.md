@@ -241,14 +241,15 @@ impl PluginRegistry {
 ### 3.1 命令格式
 
 ```bash
-analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]
-analyzer run "<shell command>" [analyzer-options]
-analyzer rewrite "<shell command>" [analyzer-options]
+analyzer run "<shell command>" [analyzer-options] [-- tool-args...]
+analyzer run --stack <tech-stack> "<command>" [analyzer-options]
 analyzer config <show|init>
 analyzer stats [--reset]
 ```
 
-`<command>` 是传给底层工具的完整命令字符串（含空格时需加引号）。
+`run` 是唯一分析入口。`<command>` 是传给底层工具的完整命令字符串（含空格时需加引号），
+由发现引擎自动分类；`--stack <tech-stack>` 可跳过分类、显式指定技术栈
+（必须出现在命令字符串之前）。
 `--` 之后的参数原样传给底层工具；命令之后无法识别的选项也会透传。
 与 analyzer 自身选项同名的工具参数（如 Cargo 的 `--target`、`--test`）应放在
 `--` 之后，以避免被 analyzer 解析。
@@ -259,6 +260,7 @@ analyzer stats [--reset]
 Global Options:
   -h, --help              显示帮助信息
   -V, --version           显示版本信息（-v 保留给底层工具）
+  --stack <TECH-STACK>    跳过自动分类，显式指定技术栈
   -o, --output <FILE>     指定输出文件（缺省输出到 stdout）
   -f, --format <FORMAT>   报告格式: markdown, json, html, raw, raw-json
   --stdout                显式输出到 stdout（默认行为）

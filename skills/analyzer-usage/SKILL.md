@@ -10,17 +10,14 @@ This skill provides guidance on using the analyzer binary to analyze errors from
 ## Quick Start
 
 ```bash
-# Analyze a single build tool command
-analyzer <tech-stack> "<command>" [options]
-
-# Auto-detect tech stack from raw shell command
+# Auto-detect tech stack from raw shell command (primary usage)
 analyzer run "<raw_shell_command>" [options]
 
-# Preview the equivalent analyzer command without executing
-analyzer rewrite "<raw_shell_command>"
+# Bypass auto-classification and select the tech stack explicitly
+analyzer run --stack <tech-stack> "<command>" [options]
 
 # Analyze an existing build log file without executing the command
-analyzer <tech-stack> "<subcommand>" --log-file <path>
+analyzer run --stack <tech-stack> "<subcommand>" --log-file <path>
 ```
 
 Results are printed to **stdout** by default (like standard CLI tools).
@@ -30,13 +27,14 @@ Use `-o <file>` to write results to a file instead.
 
 | Subcommand | Description |
 | ---------- | ----------- |
-| `<tech-stack> <command>` | Direct analysis mode (default) |
-| `run` | Auto-detect tech stack from raw shell command and execute |
-| `rewrite` | Preview the analyzer-equivalent command without executing |
+| `run` | Classify a raw shell command (or use `--stack`) and analyze it |
 | `config` | Show or initialize configuration file |
 | `stats` | Show analysis tracking statistics |
 
-## Supported Tech Stacks
+`run` is the only analysis entry point. Direct `<tech-stack> <command>`
+invocation is not supported; wrap the command in `analyzer run "..."` instead.
+
+## Supported Tech Stacks (`--stack` values)
 
 | Tech Stack | Description | Aliases |
 | ---------- | ----------- | ------- |
@@ -64,110 +62,103 @@ Use `-o <file>` to write results to a file instead.
 
 ## Common Usage Examples
 
-### Direct Analysis Mode
+### Auto-Classified Run Mode (preferred)
 
 ```bash
 # Rust/Cargo
-analyzer cargo "check"
-analyzer cargo "clippy --all-targets"
-analyzer cargo "test"
-analyzer cargo "build --release"
+analyzer run "cargo check"
+analyzer run "cargo clippy --all-targets"
+analyzer run "cargo test"
+analyzer run "cargo build --release"
 
 # Python/Mypy
-analyzer mypy "--show-column-numbers ."
-analyzer mypy "--strict ."
+analyzer run "mypy --show-column-numbers ."
+analyzer run "mypy --strict ."
 
 # Python/Pytest
-analyzer pytest "-v"
-analyzer pytest "-v --tb=short"
+analyzer run "pytest -v"
+analyzer run "pytest -v --tb=short"
 
 # Python/Ruff
-analyzer ruff "check ."
-analyzer ruff "format --check ."
+analyzer run "ruff check ."
+analyzer run "ruff format --check ."
 
 # Python/Black
-analyzer black "--check ."
+analyzer run "black --check ."
 
 # Node.js/NPM
-analyzer npm "run lint"
-analyzer npm "run typecheck"
-analyzer npm "audit"
+analyzer run "npm run lint"
+analyzer run "npm run typecheck"
+analyzer run "npm audit"
 
 # Node.js/PNPM
-analyzer pnpm "lint"
-analyzer pnpm "typecheck"
+analyzer run "pnpm lint"
+analyzer run "pnpm typecheck"
 
 # Node.js/Yarn
-analyzer yarn "run lint"
-analyzer yarn "run typecheck"
+analyzer run "yarn lint"
 
 # Java/Maven
-analyzer maven "compile -q"
-analyzer maven "test"
+analyzer run "mvn compile -q"
+analyzer run "mvn test"
 
 # Java/Gradle
-analyzer gradle "compileJava --quiet"
-analyzer gradle "test"
+analyzer run "gradle compileJava --quiet"
+analyzer run "gradle test"
 
 # Go
-analyzer go "build ./..."
-analyzer go "vet ./..."
-analyzer go "test -v ./..."
+analyzer run "go build ./..."
+analyzer run "go vet ./..."
+analyzer run "go test -v ./..."
 
 # golangci-lint
-analyzer golangci-lint "run ./..."
+analyzer run "golangci-lint run ./..."
 
 # .NET
-analyzer dotnet "build"
-analyzer dotnet "test"
+analyzer run "dotnet build"
+analyzer run "dotnet test"
 
 # Ruby/Rubocop
-analyzer rubocop "."
+analyzer run "rubocop ."
 
 # Ruby/RSpec
-analyzer rspec "spec/"
+analyzer run "rspec spec/"
 
 # C++/CMake
-analyzer cmake "--build build"
+analyzer run "cmake --build build"
 
 # C++/GCC
-analyzer gcc "-fsyntax-only main.cpp"
+analyzer run "gcc -fsyntax-only main.cpp"
 
 # C++/Clang
-analyzer clang "-fsyntax-only main.cpp"
+analyzer run "clang -fsyntax-only main.cpp"
 
 # C++/MSVC
-analyzer msvc "/Zs main.cpp"
+analyzer run "msvc /Zs main.cpp"
 
 # C++/ClangFormat
-analyzer clang-format "--dry-run --Werror main.cpp"
+analyzer run "clang-format --dry-run --Werror main.cpp"
 ```
 
-### Run Mode (Auto-Detect)
+### Explicit Stack Mode (--stack)
+
+Use `--stack` when auto-classification cannot recognize the command or when
+the intent should be explicit. The command string is passed to the selected
+analyzer verbatim:
 
 ```bash
-analyzer run "cargo check --all-targets"
-analyzer run "npm run lint" --format json
-analyzer run "pytest -v"
-analyzer run "go vet ./..." --format raw
-analyzer run "mvn test" --filter-warnings
-analyzer run "cargo test" --verbose
-```
-
-### Rewrite Mode (Preview Only)
-
-The `rewrite` subcommand prints the equivalent `analyzer <tech-stack> "<command>"` form to stdout **without executing it**.
-
-```bash
-analyzer rewrite "cargo check --all-targets"
-analyzer rewrite "npm run lint"
-analyzer rewrite "go vet ./..."
+analyzer run --stack cargo "check" --all-targets
+analyzer run --stack mypy "--strict ." --format json
+analyzer run --stack npm "run lint" --format raw
 ```
 
 **Constraints:**
-- Only build tool commands from supported tech stacks are supported
-- Shell builtins (`cd`, `ls`, `echo`, etc.) and general commands (`git`, `curl`, etc.) are **not** supported (exit code 1)
-- Compound commands (`&&`, `||`, `;`, `|`, `&`) — only the first segment is rewritten
+- Only build tool commands from supported tech stacks are supported on the
+  auto-classification path
+- Shell builtins (`cd`, `ls`, `echo`, etc.) and general commands (`git`,
+  `curl`, etc.) are **not** supported (exit code 1) — use `--stack` for those
+  cases where an analyzer still applies
+- Compound commands (`&&`, `||`, `;`, `|`, `&`) — only the first segment is used
 - Environment variable prefixes (`ENV=val cmd`) are stripped automatically
 
 ### Log File Analysis Mode
@@ -176,13 +167,13 @@ Analyze a pre-existing build log (e.g. a saved CI or local build output) **witho
 
 ```bash
 # Analyze a saved CMake build log — cmake is never run
-analyzer cmake "--build build" --log-file /tmp/zlm_build_warn.log
+analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
 
 # Works with any report format, filters, and output options
-analyzer cargo "check" --log-file cargo_check.log --filter-warnings --format json -o report.json
+analyzer run --stack cargo "check" --log-file cargo_check.log --filter-warnings --format json -o report.json
 ```
 
-- The `<subcommand>` is **not executed**; it is only used to synthesize the command string `<tech-stack> <subcommand>` so command-level TOML filters (e.g. `turbo.toml`) apply identically to the executing pipeline.
+- `--stack` plus the command string are **not executed**; the command string is only used to synthesize the command string `<tech-stack> <subcommand>` so command-level TOML filters (e.g. `turbo.toml`) apply identically to the executing pipeline.
 - Log mode never reports a failed command: `exit_code` stays unset and `command_failed` stays `false`.
 - Files are read as UTF-8 and capped at 64 MiB (larger logs are truncated before analysis).
 - Reports are identical to executing-mode reports for the same text.
@@ -192,13 +183,15 @@ analyzer cargo "check" --log-file cargo_check.log --filter-warnings --format jso
 | Option | Description |
 | ------ | ----------- |
 | `-h, --help` | Show help message |
-| `--version` | Show version |
+| `-V, --version` | Show version |
+| `--stack <tech-stack>` | Bypass auto-classification and select the tech stack (must precede the command) |
 | `--filter-warnings` | Filter out all warnings, only show errors |
 | `--filter-paths <paths>` | Filter errors by file paths (comma-separated) |
+| `--ignore-paths <paths>` | Drop issues from these path prefixes (comma-separated) |
 | `--verbose` | Show detailed progress information on stderr |
 | `-q, --quiet` | Suppress all informational messages (stderr) |
-| `-o, --output, --file, -f <file>` | Write report to file instead of stdout |
-| `--format <format>` | Report format: `markdown`, `json`, `html`, `raw`, `raw-json` (default: markdown) |
+| `-o, --output <file>` | Write report to file instead of stdout |
+| `-f, --format <format>` | Report format: `markdown`, `json`, `html`, `raw`, `raw-json` (default: markdown) |
 | `--no-short-circuit` | Disable success short-circuit (always show full report) |
 | `--max-issues <N>` | Limit analysis to the first N issues |
 | `--log-file <path>` | Analyze an existing build log file instead of executing the command (no external process is run) |

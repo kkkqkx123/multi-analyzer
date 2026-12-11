@@ -8,13 +8,15 @@ For quick start and common usage, see the main [SKILL.md](../SKILL.md).
 | Option | Description |
 | ------ | ----------- |
 | `-h, --help` | Show help message |
-| `--version` | Show version |
+| `-V, --version` | Show version |
+| `--stack <tech-stack>` | Bypass auto-classification and select the tech stack (must precede the command string) |
 | `--filter-warnings` | Filter out all warnings, only show errors |
 | `--filter-paths <paths>` | Filter errors by file paths (comma-separated) |
+| `--ignore-paths <paths>` | Drop issues from these path prefixes (comma-separated) |
 | `--verbose` | Show detailed progress information on stderr |
 | `-q, --quiet` | Suppress all informational messages (stderr) |
-| `-o, --output, --file, -f <file>` | Write report to file instead of stdout |
-| `--format <format>` | Report format: `markdown`, `json`, `html`, `raw`, `raw-json` |
+| `-o, --output <file>` | Write report to file instead of stdout |
+| `-f, --format <format>` | Report format: `markdown`, `json`, `html`, `raw`, `raw-json` |
 | `--no-short-circuit` | Disable success short-circuit (always show full report) |
 | `--max-issues <N>` | Limit analysis to the first N issues (default: unlimited) |
 | `--log-file <path>` | Analyze an existing build log file instead of executing the command (see [Log File Analysis](#log-file-analysis)) |
@@ -30,22 +32,13 @@ For quick start and common usage, see the main [SKILL.md](../SKILL.md).
 | `raw` | Pipe-delimited: `LEVEL\|CODE\|FILE:LINE:COL\|MESSAGE` | `.txt` | Grep/awk pipelines, terminal display |
 | `raw-json` | JSON lines (one JSON object per line), streaming-friendly | `.jsonl` | Stream processing, log aggregation |
 
-## Run / Rewrite Exit Codes
-
-### Run Exit Codes
+## Run Exit Codes
 
 | Code | Meaning |
 | ---- | ------- |
-| 0 | Success (rewritten and executed successfully) |
+| 0 | Success (classified or resolved, and executed successfully) |
 | 1 | No matching rule / execution failed |
-| 2 | Subcommand not supported |
-
-### Rewrite Exit Codes
-
-| Code | Meaning |
-| ---- | ------- |
-| 0 | Successfully rewritten (command printed to stdout) |
-| 1 | No matching rule / execution failed |
+| 2 | Usage error (unknown subcommand, missing argument, unknown option) |
 
 ## Log File Analysis
 
@@ -53,10 +46,10 @@ Analyze a pre-existing build log file (saved CI output, terminal capture, or log
 
 ```bash
 # Analyze a saved CMake build log — cmake is never run
-analyzer cmake "--build build" --log-file /tmp/zlm_build_warn.log
+analyzer run --stack cmake "build" --log-file /tmp/zlm_build_warn.log
 
 # Combined with report formats, filters, and output options
-analyzer clang "-fsyntax-only main.cpp" --log-file clang.log --filter-warnings --format json -o clang_report.json
+analyzer run --stack clang "-fsyntax-only main.cpp" --log-file clang.log --filter-warnings --format json -o clang_report.json
 ```
 
 ### Behavior
@@ -104,24 +97,24 @@ analyzer clang "-fsyntax-only main.cpp" --log-file clang.log --filter-warnings -
 
 ```bash
 # Workspace analysis
-analyzer cargo check --workspace
-analyzer cargo check --package my-crate
+analyzer run --stack cargo "check --workspace"
+analyzer run --stack cargo "check --package my-crate"
 
 # Target-specific analysis
-analyzer cargo check --lib
-analyzer cargo check --bin my-app
-analyzer cargo check --tests --all-features
-analyzer cargo clippy --workspace --all-targets
-analyzer cargo check --package foo --features "feat1 feat2"
+analyzer run --stack cargo "check --lib"
+analyzer run --stack cargo "check --bin my-app"
+analyzer run --stack cargo "check --tests --all-features"
+analyzer run --stack cargo "clippy --workspace --all-targets"
+analyzer run --stack cargo "check --package foo --features feat1 feat2"
 
 # With output options
-analyzer cargo "test" --filter-warnings
-analyzer cargo "check" --format json -o report.json
+analyzer run --stack cargo "test" --filter-warnings
+analyzer run --stack cargo "check" --format json -o report.json
 ```
 
 ## C++ Build Options
 
-The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an empty subcommand: when no subcommand is given, the command is assembled from the options below. When a subcommand is present it is passed through verbatim (e.g. `analyzer cmake "--build build"`).
+The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an empty command: when no command string is given, the command is assembled from the options below. When a command string is present it is passed through verbatim (e.g. `analyzer run --stack cmake "--build build"`).
 
 | Option | Description |
 | ------ | ----------- |
@@ -138,23 +131,23 @@ The C++ tech stacks (`cmake`, `gcc`, `clang`, `msvc`, `clang-format`) accept an 
 
 ```bash
 # Build mode (default): cmake --build build
-analyzer cmake
-analyzer cmake --build-dir out
-analyzer cmake --build-dir out --target myapp
+analyzer run --stack cmake
+analyzer run --stack cmake --build-dir out
+analyzer run --stack cmake --build-dir out --target myapp
 
 # Configure mode (triggered by --source-dir or --cmake-generator):
 # cmake -S . -B build -G "Unix Makefiles"
-analyzer cmake --source-dir . --build-dir build
-analyzer cmake --source-dir . --cmake-generator Ninja
+analyzer run --stack cmake --source-dir . --build-dir build
+analyzer run --stack cmake --source-dir . --cmake-generator Ninja
 ```
 
 ### GCC/Clang option-driven examples
 
 ```bash
 # g++ -Wall -Wextra -Wpedantic -fsyntax-only src/main.cpp
-analyzer gcc --target-files src/main.cpp
-analyzer gcc --target-files src/main.cpp --cpp-std c++17 -I include -DDEBUG
-analyzer clang --source-dir src --target-files main.cpp
+analyzer run --stack gcc --target-files src/main.cpp
+analyzer run --stack gcc --target-files src/main.cpp --cpp-std c++17 -I include -DDEBUG
+analyzer run --stack clang --source-dir src --target-files main.cpp
 ```
 
 Note: for GCC/Clang/MSVC, `-I`, `-D`, `--cpp-std` and `--target-files` are always appended to the command, even when a subcommand is given.
@@ -169,14 +162,14 @@ The analyzer detects test subcommands (commands containing "test") and automatic
 
 ```bash
 # Run test analysis with framework detection
-analyzer cargo "test" --verbose
+analyzer run --stack cargo "test" --verbose
 
 # Run with custom output format
-analyzer pytest "-v" --format json -o test_report.json
+analyzer run "pytest -v" --format json -o test_report.json
 
 # Test analysis with config-defined framework
 # (.analyzer.toml: [tech_stacks.pnpm] test_framework = "vitest")
-analyzer pnpm "test" --verbose
+analyzer run --stack pnpm "test" --verbose
 ```
 
 ## Configuration (Full Reference)
@@ -272,8 +265,8 @@ tech_stacks = ["cargo"]
 Then use them directly:
 
 ```bash
-analyzer npm "lint"
-analyzer cargo "ci"
+analyzer run --stack npm "lint"
+analyzer run "cargo ci"
 ```
 
 ### Script Resolution
@@ -291,14 +284,12 @@ lint = "eslint src/"
 
 ## Command Discovery Engine
 
-The analyzer includes a built-in discovery engine that maps raw shell commands to tech stacks. This powers the `run` and `rewrite` subcommands.
+The analyzer includes a built-in discovery engine that maps raw shell commands to tech stacks. This powers the `run` subcommand.
 
 ```bash
 # Auto-detect and analyze
 analyzer run "cargo check --all-targets"
-
-# Preview what would be analyzed
-analyzer rewrite "npm run lint"
+analyzer run "npm run lint"
 ```
 
 The discovery engine supports:

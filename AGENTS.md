@@ -81,11 +81,14 @@ User Input → CLI Parsing (+ alias expansion) → Plugin Selection → Command 
 
 For `analyzer run "<raw shell command>"`, the discover engine first classifies
 the command with static rules, falling back to config-defined commands, then
-continues through the same pipeline.
+continues through the same pipeline. With `--stack <tech-stack>`, the raw
+command is used verbatim and classification is bypassed.
 
 ## CLI Contract
 
-- Direct form: `analyzer <tech-stack> <command> [analyzer-options] [-- tool-args...]`.
+- Single analysis entry point: `analyzer run "<shell command>" [analyzer-options] [-- tool-args...]`.
+- `--stack <tech-stack>` bypasses classification and selects the stack
+  explicitly; it must precede the command string.
 - `--` forwards every following token verbatim to the underlying tool.
 - Unknown options after `<command>` are forwarded instead of dropped.
 - `--long=value`, `-DNAME`, and `-I/path` are normalized before parsing.
@@ -101,7 +104,7 @@ continues through the same pipeline.
 2. Implement `BuildAnalyzer` (and `TestAnalyzer` if test output is supported)
 3. Implement `OutputParser` (and `TestOutputParser` where applicable)
 4. Register the analyzer in `plugins.rs::create_registry`
-5. Add classification rules in `discover/rules.rs` for `run`/`rewrite`
+5. Add classification rules in `discover/rules.rs` for `run`
 
 ## Error Types
 
