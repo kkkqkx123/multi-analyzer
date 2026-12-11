@@ -320,6 +320,13 @@ pub const CPP_RULES: &[CommandRule] = &[
         category: "C++",
     },
     CommandRule {
+        pattern: r"^ctest\b\s*(.*)$",
+        tech_stack: TechStack::CTest,
+        subcommand_template: "{1}",
+        prefixes: &["ctest"],
+        category: "C++",
+    },
+    CommandRule {
         pattern: r"^(gcc|g\+\+)\s+.*(-c\b|-fsyntax-only\b)",
         tech_stack: TechStack::Gcc,
         subcommand_template: "-fsyntax-only",
@@ -665,6 +672,13 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::CMake,
         subcommand_template: "{1}",
         prefixes: &["cmake"],
+        category: "C++",
+    },
+    CommandRule {
+        pattern: r"^ctest\b\s*(.*)$",
+        tech_stack: TechStack::CTest,
+        subcommand_template: "{1}",
+        prefixes: &["ctest"],
         category: "C++",
     },
     CommandRule {

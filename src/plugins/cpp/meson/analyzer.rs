@@ -3,25 +3,29 @@
 
 use crate::core::{
     run_analyzer, AnalysisResult, AnalyzeOptions, AnalyzerError, BuildAnalyzer, CommandBuilder,
-    OutputParser, TechStack,
+    OutputParser, TechStack, TestAnalyzer, TestOptions, TestOutputParser,
 };
 
-use super::parser::MesonParser;
+use super::parser::{MesonParser, MesonTestParser};
 
 /// Analyzer for the Meson build system.
 ///
 /// `meson setup` generates a build directory (default backend: Ninja), and
 /// `meson compile` drives Ninja, which in turn invokes the C/C++ compiler.
 /// Diagnostics therefore come from two sources: Meson itself and the backend
-/// compiler; both are handled by `MesonParser`.
+/// compiler; both are handled by `MesonParser`. The test runner
+/// (`meson test`) is analyzed by `MesonTestParser` through the
+/// `TestAnalyzer` path.
 pub struct MesonAnalyzer {
     parser: MesonParser,
+    test_parser: MesonTestParser,
 }
 
 impl MesonAnalyzer {
     pub fn new() -> Self {
         Self {
             parser: MesonParser::new(),
+            test_parser: MesonTestParser::new(),
         }
     }
 
@@ -79,6 +83,48 @@ impl BuildAnalyzer for MesonAnalyzer {
 
     fn as_any(&self) -> &dyn std::any::Any {
         self
+    }
+
+    fn as_test_analyzer(&self) -> Option<&dyn TestAnalyzer> {
+        Some(self)
+    }
+}
+
+impl TestAnalyzer for MesonAnalyzer {
+    fn supports_test(&self) -> bool {
+        true
+    }
+
+    fn build_test_command(&self, options: &TestOptions) -> CommandBuilder {
+        let mut builder = CommandBuilder::new("meson");
+
+        // Default to "test" when the command is empty; otherwise pass the
+        // user's argument list through verbatim (e.g. `meson test -C build`).
+        let command_str = if options.command.is_empty() {
+            "test"
+        } else {
+            options.command.as_str()
+        };
+        let args: Vec<&str> = command_str.split_whitespace().collect();
+
+        // Make failure logs available to the parser unless the user already
+        // controls verbosity / interactivity explicitly.
+        let controls_output = args.iter().any(|a| {
+            matches!(*a, "--print-errorlogs" | "-v" | "--verbose" | "--gdb" | "--interactive")
+        });
+
+        for arg in args {
+            builder = builder.arg(arg);
+        }
+        if !controls_output {
+            builder = builder.arg("--print-errorlogs");
+        }
+
+        builder
+    }
+
+    fn test_parser(&self) -> Option<&dyn TestOutputParser> {
+        Some(&self.test_parser)
     }
 }
 

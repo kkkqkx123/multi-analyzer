@@ -12,7 +12,7 @@
   - Go: `go build/test/vet/fmt`、`gofmt`、`golangci-lint run`
   - .NET: `dotnet build/test/format`
   - Ruby: `rubocop`、`rspec`、`rake`、`rails`（解析器还支持 Minitest）
-  - C/C++: `cmake`、`gcc`/`g++`、`clang`/`clang++`、`clang-check`、`clang-format`、`clang-tidy`、`include-what-you-use`、`msvc`/`cl`、`meson`、`ninja`
+  - C/C++: `cmake`、`ctest`、`gcc`/`g++`、`clang`/`clang++`、`clang-check`、`clang-format`、`clang-tidy`、`include-what-you-use`、`msvc`/`cl`、`meson`（含 `meson test`）、`ninja`
 - **插件化架构**：可轻松扩展支持新工具
 - **单一分析入口**：`analyzer run` 直接运行原始 shell 命令，自动识别技术栈，无需任何技术栈参数
 - **多种报告格式**：Markdown、JSON、HTML、Raw (管道分隔)、Raw JSON (JSON Lines)
@@ -71,8 +71,10 @@ analyzer run "go vet ./..."
 
 # 分析 C++ 项目
 analyzer run "cmake --build build"
+analyzer run "ctest --output-on-failure"
 analyzer run "gcc -fsyntax-only main.cpp"
 analyzer run "meson setup build"
+analyzer run "meson test"
 
 # 分析已有的构建日志文件（不重新执行命令）
 analyzer run "cmake --build build" --log-file /tmp/zlm_build_warn.log
@@ -248,7 +250,7 @@ CLI 入口 → 核心模块 → 插件模块
 | Go | go、golangci-lint | `build/test/vet/fmt`、`golangci-lint run` |
 | .NET | dotnet | `build`、`test`、`format` |
 | Ruby | RuboCop、RSpec | `rubocop`、`rspec`、`rake`、`rails` |
-| C/C++ | CMake、GCC、Clang、ClangCheck、ClangFormat、ClangTidy、Iwyu、MSVC、Meson、Ninja | 各类编译/静态检查/格式化工具 |
+| C/C++ | CMake、CTest、GCC、Clang、ClangCheck、ClangFormat、ClangTidy、Iwyu、MSVC、Meson、Ninja | 各类编译/静态检查/格式化/测试工具（`ctest`、`meson test` 支持测试分析） |
 
 ## 使用场景
 

@@ -455,6 +455,7 @@ pub enum TechStack {
     ClangTidy,
     IncludeWhatYouUse,
     Msvc,
+    CTest,
     Meson,
     Ninja,
 }
@@ -489,6 +490,7 @@ impl TechStack {
             TechStack::ClangTidy => "clang-tidy",
             TechStack::IncludeWhatYouUse => "include-what-you-use",
             TechStack::Msvc => "msvc",
+            TechStack::CTest => "ctest",
             TechStack::Meson => "meson",
             TechStack::Ninja => "ninja",
         }
@@ -509,6 +511,7 @@ impl TechStack {
                 | TechStack::ClangTidy
                 | TechStack::IncludeWhatYouUse
                 | TechStack::Msvc
+                | TechStack::CTest
                 | TechStack::Meson
                 | TechStack::Ninja
         )
@@ -547,6 +550,7 @@ impl std::str::FromStr for TechStack {
             "clang-tidy" | "clangtidy" | "tidy" => Ok(TechStack::ClangTidy),
             "include-what-you-use" | "iwyu" => Ok(TechStack::IncludeWhatYouUse),
             "msvc" | "cl" => Ok(TechStack::Msvc),
+            "ctest" => Ok(TechStack::CTest),
             "meson" | "meson-build" => Ok(TechStack::Meson),
             "ninja" | "ninja-build" => Ok(TechStack::Ninja),
             _ => Err(format!("Unknown tech stack: {}", s)),
@@ -1449,6 +1453,7 @@ mod types_tests {
         assert_eq!("clang-format".parse::<TechStack>().unwrap(), TechStack::ClangFormat);
         assert_eq!("msvc".parse::<TechStack>().unwrap(), TechStack::Msvc);
         assert_eq!("meson".parse::<TechStack>().unwrap(), TechStack::Meson);
+        assert_eq!("ctest".parse::<TechStack>().unwrap(), TechStack::CTest);
         assert_eq!("ninja".parse::<TechStack>().unwrap(), TechStack::Ninja);
         assert_eq!("cargo-nextest".parse::<TechStack>().unwrap(), TechStack::Nextest);
     }

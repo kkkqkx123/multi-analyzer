@@ -14,7 +14,7 @@ Node.js, Python, Java, Go, .NET, Ruby and C/C++.
   - Go: `go build/test/vet/fmt`, `gofmt`, `golangci-lint run`
   - .NET: `dotnet build/test/format`
   - Ruby: `rubocop`, `rspec`, `rake`, `rails` (parser also handles Minitest)
-  - C/C++: `cmake`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`, `meson`, `ninja`
+  - C/C++: `cmake`, `ctest`, `gcc`/`g++`, `clang`/`clang++`, `clang-check`, `clang-format`, `clang-tidy`, `include-what-you-use`, `msvc`/`cl`, `meson` (incl. `meson test`), `ninja`
 - **Plugin-based Architecture**: Easily extendable for new tools
 - **Single analysis entry point**: `analyzer run` classifies raw shell commands
   via static rules with config-defined command fallback; no tech-stack
@@ -76,10 +76,12 @@ analyzer run "go test -v ./..."
 
 # Analyze C++ project
 analyzer run "cmake --build build"
+analyzer run "ctest --output-on-failure"
 analyzer run "gcc -fsyntax-only main.cpp"
 analyzer run "clang -fsyntax-only main.cpp"
 analyzer run "msvc /Zs main.cpp"
 analyzer run "meson setup build"
+analyzer run "meson test"
 analyzer run "ninja -C build"
 
 # Analyze an existing build log without re-running the command
@@ -194,7 +196,7 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Go        | go, golangci-lint |
 | .NET      | dotnet |
 | Ruby      | RuboCop, RSpec |
-| C/C++     | CMake, GCC, Clang, ClangCheck, ClangFormat, ClangTidy, Iwyu, MSVC, Meson, Ninja |
+| C/C++     | CMake, CTest, GCC, Clang, ClangCheck, ClangFormat, ClangTidy, Iwyu, MSVC, Meson, Ninja |
 
 ## Use Cases
 

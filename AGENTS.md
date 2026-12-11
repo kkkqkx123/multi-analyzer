@@ -61,12 +61,14 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Go        | `GoAnalyzer`, `GolangciLintAnalyzer` | `build/test/vet/fmt`, `gofmt`, `golangci-lint run` | yes |
 | .NET      | `DotnetAnalyzer` | `build`, `test`, `format`                  | yes |
 | Ruby      | `RubyAnalyzer` (RuboCop), `RubyAnalyzer::rspec` | `rubocop`, `rspec`, `rake`, `rails`; parser also handles Minitest | rspec |
-| C++       | `CMake`, `Gcc`, `Clang`, `ClangCheck`, `ClangFormat`, `ClangTidy`, `Iwyu`, `Msvc`, `Meson`, `Ninja` | cmake/gcc/g++/clang/clang++/clang-check/clang-format/clang-tidy/include-what-you-use/cl.exe/meson/ninja | — |
+| C++       | `CMake`, `CTest`, `Gcc`, `Clang`, `ClangCheck`, `ClangFormat`, `ClangTidy`, `Iwyu`, `Msvc`, `Meson`, `Ninja` | cmake/gcc/g++/clang/clang++/clang-check/clang-format/clang-tidy/include-what-you-use/cl.exe/ctest/meson (incl. `meson test`)/ninja | ctest, meson test |
 
 Notes:
 
 - `TechStack::Nextest` is a first-class stack; a dedicated analyzer instance
   registered as `Nextest` shares the Cargo parser and command builder.
+- `TechStack::CTest` is a first-class stack registered as `CTest`; every
+  `ctest` invocation is routed to the test path even without a `test` token.
 - C++ analyzers can run with a default command and no subcommand
   (`TechStack::allows_default_command()`).
 - All C++/Ruby/Python formatter stacks are registered even where test analysis

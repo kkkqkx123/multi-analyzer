@@ -1,0 +1,25 @@
+Test project /tmp/demo-cmake/build
+      Start  1: math_add
+ 1/10 Test  #1: math_add ...   Passed    0.01 sec
+      Start  2: math_sub
+ 2/10 Test  #2: math_sub ...   Passed    0.02 sec
+      Start  3: math_fail
+ 3/10 Test  #3: math_fail ... ***Failed    0.50 sec
+      Start  4: math_expect
+ 4/10 Test  #4: math_expect ...  ***Passed   0.01 sec
+      Start  5: hang
+ 5/10 Test  #5: hang ... ***Timeout   30.00 sec
+      Start  6: missing
+ 6/10 Test  #6: missing ... ***Not Run   0.00 sec
+      Start  7: crash
+ 7/10 Test  #7: crash ... ***Exception: Segmentation   0.20 sec
+
+70% tests passed, 3 tests failed out of 10
+
+Total Test time (real) =  30.74 sec
+
+The following tests FAILED:
+	  3 - math_fail (Failed)
+	  5 - hang (Timeout)
+	  7 - crash (Exception: Segmentation)
+Errors while running CTest

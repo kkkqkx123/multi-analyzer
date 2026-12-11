@@ -352,7 +352,10 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
     }
 
     // Check if this is a test command
-    let is_test_command = is_test_subcommand(&options.subcommand);
+    let is_test_command = is_test_subcommand(&options.subcommand)
+        // The CTest stack is a test runner itself: its arguments carry no
+        // "test" token (e.g. `ctest -R unit`), yet every invocation is one.
+        || tech_stack == TechStack::CTest;
 
     // Print subcommand category if available
     if let Some(ref cmd) = options.subcommand {

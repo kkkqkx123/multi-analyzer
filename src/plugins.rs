@@ -60,6 +60,7 @@ pub fn create_registry() -> PluginRegistry {
 
     // Registering the C++ Analyzers
     registry.register(Box::new(cpp::CMakeAnalyzer::new()));
+    registry.register(Box::new(cpp::CTestAnalyzer::new()));
     registry.register(Box::new(cpp::GccAnalyzer::new()));
     registry.register(Box::new(cpp::ClangAnalyzer::new()));
     registry.register(Box::new(cpp::ClangCheckAnalyzer::new()));

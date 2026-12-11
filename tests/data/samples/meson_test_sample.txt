@@ -1,0 +1,12 @@
+ 1/5 utils:test_math         OK              0.01s   10.02s
+ 2/5 utils:test_fail         FAIL            0.02s   9.10s (exit code 1)
+ 3/5 utils:test_skip         SKIP            0.00s   0.00s
+ 4/5 utils:test_expected     EXPECTEDFAIL    0.01s   0.05s
+ 5/5 hang                    TIMEOUT         30.00s   30.00s (exit code 124)
+
+Ok:                 1
+Expected Fail:      1
+Fail:               1
+Unexpected Pass:    0
+Skipped:            1
+Timeout:            1
