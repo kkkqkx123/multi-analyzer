@@ -7,7 +7,7 @@
 - **多语言支持**：分析来自各种构建工具的错误
   - Rust/Cargo: `check`、`clippy`、`build`、`fmt`、`test`、`nextest run/list/archive`
   - Python: `mypy`（含 `--strict`）、`pytest`、`ruff check/format`、`black`、`ty`
-  - Node.js: `npm`/`pnpm`/`yarn` 的 `lint`、`typecheck`（也接受 `type-check`）、`audit`、`test`；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest、Next.js build 输出
+  - Node.js: `npm`/`pnpm`/`yarn` 的 `lint`、`typecheck`（也接受 `type-check`）、`audit`、`test`；支持直接调用 `tsc`/`eslint`/`prettier`（含 `npx` 前缀），自动规范化为对应包管理器的 exec 形式；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest、Next.js build 输出
   - Java: Maven `compile/test/verify/package`、Gradle `compileJava/test/check`
   - Go: `go build/test/vet/fmt`、`gofmt`、`golangci-lint run`
   - .NET: `dotnet build/test/format`
@@ -61,6 +61,9 @@ analyzer run "ruff check ."
 analyzer run "npm run lint"
 analyzer run "npm run type-check"
 analyzer run "pnpm audit"
+analyzer run "tsc --noEmit"
+analyzer run "eslint ."
+analyzer run "prettier --check ."
 
 # 分析 Java 项目
 analyzer run "mvn compile"
@@ -244,7 +247,7 @@ CLI 入口 → 核心模块 → 插件模块
 | 生态 | 分析器 | 支持的工具/命令 |
 | ---- | ------ | --------------- |
 | Rust | Cargo、Cargo(nextest) | `check`、`clippy`、`build`、`fmt`、`test`、`nextest` |
-| Node.js | npm、pnpm、yarn | `lint`、`typecheck`/`type-check`、`audit`、`test`（+ ESLint/tsc/Prettier/Jest/Vitest/next build） |
+| Node.js | npm、pnpm、yarn | `lint`、`typecheck`/`type-check`、`audit`、`test`（+ 直调 tsc/eslint/prettier，含 npx 前缀；+ ESLint/tsc/Prettier/Jest/Vitest/next build 解析） |
 | Python | mypy、pytest、ruff、black、ty | `mypy`、`pytest`、`ruff`、`black`、`ty` |
 | Java | Maven、Gradle | `compile/test/verify/package`、`compileJava/test/check` |
 | Go | go、golangci-lint | `build/test/vet/fmt`、`golangci-lint run` |

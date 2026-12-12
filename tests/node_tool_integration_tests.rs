@@ -222,6 +222,97 @@ src/index.ts
 }
 
 // ===========================================================================
+// Direct CLI tools (tsc / eslint / prettier) - command discovery
+// ===========================================================================
+
+#[test]
+fn test_rewrite_tsc_direct() {
+    let (stack, subcommand, _) = rewrite_command("tsc --noEmit").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run tsc --noEmit");
+}
+
+#[test]
+fn test_rewrite_npx_tsc() {
+    let (stack, subcommand, _) = rewrite_command("npx tsc --noEmit").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run tsc --noEmit");
+}
+
+#[test]
+fn test_rewrite_tsc_bare() {
+    // `tsc` alone (project tsconfig-driven check) is still recognized.
+    let (stack, subcommand, _) = rewrite_command("tsc").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand.trim(), "run tsc");
+}
+
+#[test]
+fn test_rewrite_eslint_direct() {
+    let (stack, subcommand, _) = rewrite_command("eslint src --ext .ts").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run eslint src --ext .ts");
+}
+
+#[test]
+fn test_rewrite_npx_eslint() {
+    let (stack, subcommand, _) = rewrite_command("npx eslint .").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run eslint .");
+}
+
+#[test]
+fn test_rewrite_prettier_check() {
+    let (stack, subcommand, _) = rewrite_command("prettier --check .").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run prettier --check .");
+}
+
+#[test]
+fn test_classify_tsc_eslint_prettier_map_to_npm() {
+    let commands = ["tsc", "eslint .", "npx prettier --check ."];
+    for cmd in commands {
+        assert!(
+            matches!(
+                classify_command(cmd),
+                Classification::Matched {
+                    tech_stack: TechStack::Npm,
+                    ..
+                }
+            ),
+            "command should classify to the npm stack: {}",
+            cmd
+        );
+    }
+}
+
+// ===========================================================================
+// Direct CLI tools (tsc / eslint / prettier) - command construction
+// ===========================================================================
+
+#[test]
+fn test_tsc_build_test_command_npm() {
+    let analyzer = NpmAnalyzer::npm();
+    let options = TestOptions {
+        command: "run tsc --noEmit".to_string(),
+        ..Default::default()
+    };
+    let builder = analyzer.build_test_command(&options);
+    assert_eq!(test_command_string(&builder), "npx tsc --noEmit");
+}
+
+#[test]
+fn test_eslint_build_test_command_pnpm() {
+    let analyzer = NpmAnalyzer::pnpm();
+    let options = TestOptions {
+        command: "run eslint .".to_string(),
+        ..Default::default()
+    };
+    let builder = analyzer.build_test_command(&options);
+    assert_eq!(test_command_string(&builder), "pnpm exec eslint .");
+}
+
+// ===========================================================================
 // Plugin registration
 // ===========================================================================
 

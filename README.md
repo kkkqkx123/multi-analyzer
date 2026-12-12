@@ -9,7 +9,9 @@ Node.js, Python, Java, Go, .NET, Ruby and C/C++.
 - **Multi-language Support**: Analyze errors from various build tools
   - Rust/Cargo: `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive`
   - Python: `mypy` (incl. `--strict`), `pytest`, `ruff check/format`, `black`, `ty`
-  - Node.js: `npm`/`pnpm`/`yarn` `lint`, `typecheck` (also `type-check`), `audit`, `test`; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest and Next.js build
+  - Node.js: `npm`/`pnpm`/`yarn` `lint`, `typecheck` (also `type-check`), `audit`, `test`; direct
+    `tsc`/`eslint`/`prettier` calls (also via `npx`) are normalized to the package manager exec
+    form; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest and Next.js build
   - Java: Maven `compile/test/verify/package`, Gradle `compileJava/test/check`
   - Go: `go build/test/vet/fmt`, `gofmt`, `golangci-lint run`
   - .NET: `dotnet build/test/format`
@@ -64,6 +66,9 @@ analyzer run "npm run lint"
 analyzer run "npm run typecheck"
 analyzer run "pnpm audit"
 analyzer run "yarn lint"
+analyzer run "tsc --noEmit"
+analyzer run "eslint ."
+analyzer run "prettier --check ."
 
 # Analyze Java project
 analyzer run "mvn compile -q"

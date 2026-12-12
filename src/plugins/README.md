@@ -8,7 +8,7 @@ supported through 24 registered analyzer instances (see `plugins.rs`).
 | Plugin | Directory | Analyzers / Status |
 | ------ | --------- | ------------------ |
 | Rust / Cargo | `cargo/` | `CargoAnalyzer` + `nextest()` — `check`, `clippy`, `build`, `fmt`, `test`, `nextest` |
-| Node.js | `npm/` | `npm`, `pnpm`, `yarn` — `lint`, `typecheck`/`type-check`, `audit`, `test`; parser auto-detects ESLint/tsc/Prettier/npm audit/Jest·Vitest/next build |
+| Node.js | `npm/` | `npm`, `pnpm`, `yarn` — `lint`, `typecheck`/`type-check`, `audit`, `test`; direct `tsc`/`eslint`/`prettier` calls normalized to the exec form; parser auto-detects ESLint/tsc/Prettier/npm audit/Jest·Vitest/next build |
 | Python | `python/` | `mypy`, `pytest`, `ruff`, `black`, `ty` |
 | Go | `go/` | `go` (`build/test/vet/fmt`), `golangci-lint` |
 | Java | `java/` | `maven`, `gradle` |

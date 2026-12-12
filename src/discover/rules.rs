@@ -133,6 +133,32 @@ pub const NODE_RULES: &[CommandRule] = &[
         prefixes: &["prisma", "npx"],
         category: "Node.js",
     },
+    CommandRule {
+        // Direct TypeScript compiler invocation (e.g. `tsc --noEmit`).
+        // Mapped to the npm stack; the analyzer normalizes the subcommand
+        // to `npx tsc <rest>`.
+        pattern: r"^(?:tsc|npx tsc)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run tsc {1}",
+        prefixes: &["tsc", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Direct ESLint invocation (e.g. `eslint src` / `npx eslint .`).
+        pattern: r"^(?:eslint|npx eslint)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run eslint {1}",
+        prefixes: &["eslint", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Direct Prettier invocation (e.g. `prettier --check .`).
+        pattern: r"^(?:prettier|npx prettier)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run prettier {1}",
+        prefixes: &["prettier", "npx"],
+        category: "Node.js",
+    },
 ];
 
 /// Python ecosystem rules
@@ -510,6 +536,32 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::Npm,
         subcommand_template: "run prisma {1}",
         prefixes: &["prisma", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Direct TypeScript compiler invocation (e.g. `tsc --noEmit`).
+        // Mapped to the npm stack; the analyzer normalizes the subcommand
+        // to `npx tsc <rest>`.
+        pattern: r"^(?:tsc|npx tsc)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run tsc {1}",
+        prefixes: &["tsc", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Direct ESLint invocation (e.g. `eslint src` / `npx eslint .`).
+        pattern: r"^(?:eslint|npx eslint)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run eslint {1}",
+        prefixes: &["eslint", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Direct Prettier invocation (e.g. `prettier --check .`).
+        pattern: r"^(?:prettier|npx prettier)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run prettier {1}",
+        prefixes: &["prettier", "npx"],
         category: "Node.js",
     },
     // ============ Python ============

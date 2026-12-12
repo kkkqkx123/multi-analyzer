@@ -70,20 +70,26 @@ impl NpmAnalyzer {
     }
 
     /// Build a directly-executable command for CLI tools that are discovered
-    /// through the npm tech stack but are not npm scripts (Playwright, Prisma).
+    /// through the npm tech stack but are not npm scripts (Playwright, Prisma,
+    /// tsc, ESLint, Prettier).
     ///
-    /// The discover rules normalize such commands to `run playwright test ...`
-    /// or `run prisma <action> ...`. Those would become `npm run playwright ...`
-    /// and require a matching project script. Instead, translate them into the
+    /// The discover rules normalize such commands to `run playwright test ...`,
+    /// `run prisma <action> ...`, `run tsc ...`, `run eslint ...` or
+    /// `run prettier ...`. Those would become `npm run playwright ...` and
+    /// require a matching project script. Instead, translate them into the
     /// package manager's exec form so the tool runs without a script:
     ///
-    /// - npm:   `npx playwright test ... --reporter=json` / `npx prisma <action> ...`
-    /// - pnpm:  `pnpm exec playwright test ... --reporter=json` / `pnpm exec prisma <action> ...`
-    /// - yarn:  `yarn playwright test ... --reporter=json` / `yarn prisma <action> ...`
+    /// - npm:   `npx playwright test ...` / `npx prisma <action> ...` / `npx tsc ...` /
+    ///          `npx eslint ...` / `npx prettier ...`
+    /// - pnpm:  `pnpm exec <tool> ...`
+    /// - yarn:  `yarn <tool> ...`
     ///
     /// Playwright always receives `--reporter=json` (unless the user already
-    /// supplied one) so the JSON parser gets structured output. A `CI=true`
-    /// environment is set to keep runners in non-interactive mode.
+    /// supplied one) so the JSON parser gets structured output. tsc, ESLint
+    /// and Prettier arguments are forwarded verbatim: their plain-text output
+    /// formats (TypeScript diagnostics, ESLint stylish, Prettier
+    /// `[warn]`/`[error]` lines) are already handled by the parser. A
+    /// `CI=true` environment is set to keep runners in non-interactive mode.
     fn build_tool_command(&self, command_str: &str) -> Option<CommandBuilder> {
         let trimmed = command_str.trim();
         if trimmed.is_empty() {
@@ -97,12 +103,12 @@ impl NpmAnalyzer {
             tokens.remove(0);
         }
 
+        const EXEC_TOOLS: [&str; 5] = ["playwright", "prisma", "tsc", "eslint", "prettier"];
         let tool = *tokens.first()?;
-        let is_playwright = tool == "playwright";
-        let is_prisma = tool == "prisma";
-        if !is_playwright && !is_prisma {
+        if !EXEC_TOOLS.contains(&tool) {
             return None;
         }
+        let is_playwright = tool == "playwright";
 
         let mut builder = match self.package_manager {
             PackageManager::Npm => CommandBuilder::new("npx"),
@@ -306,5 +312,41 @@ mod tests {
         assert!(analyzer.build_tool_command("run lint").is_none());
         assert!(analyzer.build_tool_command("test").is_none());
         assert!(analyzer.build_tool_command("").is_none());
+    }
+
+    #[test]
+    fn test_build_tool_command_tsc_npm() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("run tsc --noEmit")
+            .expect("tsc should be normalized");
+        assert_eq!(builder.command_string(), "npx tsc --noEmit");
+    }
+
+    #[test]
+    fn test_build_tool_command_tsc_direct() {
+        let analyzer = NpmAnalyzer::npm();
+        let builder = analyzer
+            .build_tool_command("tsc --noEmit --strict")
+            .expect("tsc should be normalized");
+        assert_eq!(builder.command_string(), "npx tsc --noEmit --strict");
+    }
+
+    #[test]
+    fn test_build_tool_command_eslint_pnpm() {
+        let analyzer = NpmAnalyzer::pnpm();
+        let builder = analyzer
+            .build_tool_command("run eslint src --ext .ts")
+            .expect("eslint should be normalized");
+        assert_eq!(builder.command_string(), "pnpm exec eslint src --ext .ts");
+    }
+
+    #[test]
+    fn test_build_tool_command_prettier_yarn() {
+        let analyzer = NpmAnalyzer::yarn();
+        let builder = analyzer
+            .build_tool_command("run prettier --check .")
+            .expect("prettier should be normalized");
+        assert_eq!(builder.command_string(), "yarn prettier --check .");
     }
 }
