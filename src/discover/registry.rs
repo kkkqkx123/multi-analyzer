@@ -1085,8 +1085,10 @@ mod tests {
                 ..
             }
         ));
+        // `yarn audit` is a built-in command, not a script: it must not be
+        // rewritten to `run audit`.
         if let Classification::Matched { subcommand, .. } = result {
-            assert_eq!(subcommand, "run audit");
+            assert_eq!(subcommand, "audit");
         }
     }
 

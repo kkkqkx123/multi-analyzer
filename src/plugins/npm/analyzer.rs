@@ -7,6 +7,7 @@ use crate::core::{
 };
 
 use super::parser::NpmParser;
+use super::scripts::{resolve_primary_tool, NpmTool, ScriptResolver};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PackageManager {
@@ -47,6 +48,7 @@ impl PackageManager {
 pub struct NpmAnalyzer {
     parser: NpmParser,
     package_manager: PackageManager,
+    resolver: ScriptResolver,
 }
 
 impl NpmAnalyzer {
@@ -54,7 +56,24 @@ impl NpmAnalyzer {
         Self {
             parser: NpmParser::new(),
             package_manager,
+            resolver: ScriptResolver::load(),
         }
+    }
+
+    /// Replace the script resolver, e.g. with one built from an explicit
+    /// `package.json` (tests) or a manifest outside the current directory.
+    pub fn with_resolver(mut self, resolver: ScriptResolver) -> Self {
+        self.resolver = resolver;
+        self
+    }
+
+    /// Resolve the command to the single tool it will actually run.
+    ///
+    /// Accepts the normalized `run <script>` form as well as a direct tool
+    /// invocation. Returns `None` when the command runs several tools (or an
+    /// unknown one), in which case the generic parser is used.
+    pub fn resolve_tool(&self, command_str: &str) -> Option<NpmTool> {
+        resolve_primary_tool(command_str, &self.resolver)
     }
 
     pub fn npm() -> Self {
@@ -103,11 +122,10 @@ impl NpmAnalyzer {
             tokens.remove(0);
         }
 
-        const EXEC_TOOLS: [&str; 5] = ["playwright", "prisma", "tsc", "eslint", "prettier"];
         let tool = *tokens.first()?;
-        if !EXEC_TOOLS.contains(&tool) {
-            return None;
-        }
+        // Only tool invocations are rewritten to the exec form. Script names
+        // (e.g. `run lint`) are left to the package manager.
+        NpmTool::from_token(tool)?;
         let is_playwright = tool == "playwright";
 
         let mut builder = match self.package_manager {
@@ -160,7 +178,14 @@ impl BuildAnalyzer for NpmAnalyzer {
         let builder = self
             .build_tool_command(command_str)
             .unwrap_or_else(|| self.package_manager.build_command(options));
-        let result = run_analyzer(&builder, &self.parser, options)?;
+        // Pick the parser from the tool the command actually runs. When the
+        // script chains several tools (or runs an unknown one), keep the
+        // generic multi-format parser.
+        let parser = match self.resolve_tool(command_str) {
+            Some(tool) => NpmParser::for_tool(tool),
+            None => NpmParser::new(),
+        };
+        let result = run_analyzer(&builder, &parser, options)?;
         eprintln!("Found {} issues", result.total_issues);
         Ok(result)
     }
@@ -348,5 +373,31 @@ mod tests {
             .build_tool_command("run prettier --check .")
             .expect("prettier should be normalized");
         assert_eq!(builder.command_string(), "yarn prettier --check .");
+    }
+
+    #[test]
+    fn test_resolve_tool_from_package_script() {
+        use std::collections::HashMap;
+
+        let scripts = HashMap::from([
+            ("build".to_string(), "vite build".to_string()),
+            ("spec".to_string(), "vitest run".to_string()),
+            ("lint".to_string(), "eslint .".to_string()),
+            ("both".to_string(), "eslint . && prettier --check .".to_string()),
+        ]);
+        let analyzer = NpmAnalyzer::npm().with_resolver(ScriptResolver::from_scripts(scripts));
+
+        // Script names are not dispatch keys: the tool comes from the body.
+        assert_eq!(analyzer.resolve_tool("run build"), Some(NpmTool::Vite));
+        assert_eq!(analyzer.resolve_tool("run spec"), Some(NpmTool::Vitest));
+        assert_eq!(analyzer.resolve_tool("run lint"), Some(NpmTool::Eslint));
+        // Multiple tools -> no single hint, generic parser is used.
+        assert_eq!(analyzer.resolve_tool("run both"), None);
+        // Unknown scripts also fall back.
+        assert_eq!(analyzer.resolve_tool("run missing"), None);
+
+        // Direct tool invocations resolve without the manifest.
+        assert_eq!(analyzer.resolve_tool("tsc --noEmit"), Some(NpmTool::Tsc));
+        assert_eq!(analyzer.resolve_tool("vite build"), Some(NpmTool::Vite));
     }
 }

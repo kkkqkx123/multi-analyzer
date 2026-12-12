@@ -351,8 +351,20 @@ fn run_orchestrator(tech_stack: TechStack, options: AnalyzeOptions, config: &con
         );
     }
 
+    // Node.js test detection follows the tool a script actually runs, not the
+    // script name: e.g. `npm run spec` with `spec = "vitest run"` is a test,
+    // while `npm run test` running ESLint is not. `None` keeps the name-based
+    // fallback for commands that cannot be resolved to a concrete tool.
+    let npm_test_override = match tech_stack {
+        TechStack::Npm | TechStack::Pnpm | TechStack::Yarn => options
+            .subcommand
+            .as_ref()
+            .and_then(|cmd| plugins::npm::test_override(cmd.as_str())),
+        _ => None,
+    };
     // Check if this is a test command
-    let is_test_command = is_test_subcommand(&options.subcommand)
+    let is_test_command = npm_test_override
+        .unwrap_or_else(|| is_test_subcommand(&options.subcommand))
         // The CTest stack is a test runner itself: its arguments carry no
         // "test" token (e.g. `ctest -R unit`), yet every invocation is one.
         || tech_stack == TechStack::CTest;

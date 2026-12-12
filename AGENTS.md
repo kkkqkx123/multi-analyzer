@@ -53,7 +53,7 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Ecosystem | Analyzers | Supported tools / subcommands              | Test analysis |
 | --------- | --------- | ------------------------------------------ | ------------- |
 | Rust      | `CargoAnalyzer`, `CargoAnalyzer::nextest()` | `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive` | yes |
-| Node.js   | `npm`, `pnpm`, `yarn` analyzers | `lint`, `typecheck`/`type-check`, `audit`, `test`; direct `tsc`/`eslint`/`prettier` CLI calls (also via `npx`, normalized to the npx/pnpm-exec/yarn exec form), `playwright test`, `prisma`; parser also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest, Next.js build | yes |
+| Node.js   | `npm`, `pnpm`, `yarn` analyzers | any `run <script>` (tool resolved from `package.json` scripts: `vite`, `tsup`, `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `playwright`, `next`, `biome`, `oxlint`, `webpack`, `rollup`, `esbuild`, `prisma`, `turbo`), `audit`, `test`; direct tool calls (also via `npx`, normalized to the npx/pnpm-exec/yarn exec form); parser selected by the resolved tool, also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest/Mocha/Playwright, Next.js and bundler/esbuild diagnostics | yes |
 | Python    | `mypy`, `pytest`, `ruff`, `black`, `ty` | `mypy [--strict]`, `pytest`, `ruff check/format`, `black`, `ty` | pytest |
 | Java      | `MavenAnalyzer`, `GradleAnalyzer` | `compile/test/verify/package`, `compileJava/test/check` | yes |
 | Kotlin    | `KotlinAnalyzer` | `kotlinc`, `kotlin`, `gradle`/`gradlew`, `mvn` (compiler-driven parsing) | — |

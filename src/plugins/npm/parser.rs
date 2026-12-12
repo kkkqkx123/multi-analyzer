@@ -10,6 +10,8 @@ use crate::core::{
 };
 use std::sync::OnceLock;
 
+use super::scripts::NpmTool;
+
 fn filter_registry() -> &'static FilterRegistry {
     static REGISTRY: OnceLock<FilterRegistry> = OnceLock::new();
     REGISTRY.get_or_init(FilterRegistry::load)
@@ -25,13 +27,61 @@ pub(crate) fn get_post_processor(command: &str) -> OutputPostProcessor {
 
 pub struct NpmParser {
     base: BaseParser,
+    /// Concrete tool resolved from the command/script, when known.
+    ///
+    /// With a hint the parser only enables the matching output formats; with
+    /// no hint it keeps trying every format (the historical behaviour used for
+    /// unknown or multi-tool scripts).
+    tool: Option<NpmTool>,
 }
 
 impl NpmParser {
     pub fn new() -> Self {
         Self {
             base: BaseParser::new(),
+            tool: None,
         }
+    }
+
+    /// Build a parser that only accepts the output format of `tool`.
+    pub fn for_tool(tool: NpmTool) -> Self {
+        // Tools without a dedicated parser (`Biome`, `Oxlint`) and the
+        // multi-package `Turbo` orchestrator keep the generic multi-format
+        // parser so their output is not dropped by a narrower hint.
+        let tool = match tool {
+            NpmTool::Unknown | NpmTool::Biome | NpmTool::Oxlint | NpmTool::Turbo => None,
+            other => Some(other),
+        };
+        Self {
+            base: BaseParser::new(),
+            tool,
+        }
+    }
+
+    fn allows_typescript(&self) -> bool {
+        !matches!(
+            self.tool,
+            Some(NpmTool::Eslint)
+                | Some(NpmTool::Prettier)
+                | Some(NpmTool::Biome)
+                | Some(NpmTool::Oxlint)
+        )
+    }
+
+    fn allows_eslint(&self) -> bool {
+        self.tool.is_none() || self.tool == Some(NpmTool::Eslint)
+    }
+
+    fn allows_prettier(&self) -> bool {
+        self.tool.is_none() || self.tool == Some(NpmTool::Prettier)
+    }
+
+    fn allows_next(&self) -> bool {
+        self.tool.is_none() || self.tool == Some(NpmTool::Next)
+    }
+
+    fn allows_bundler(&self) -> bool {
+        self.tool.is_none() || self.tool.is_some_and(|tool| tool.is_bundler())
     }
 
     /// Check if a line is a file path (file paths are on a separate line in ESLint format)
@@ -220,6 +270,17 @@ impl NpmParser {
 
         // Skip empty lines
         if trimmed.is_empty() {
+            return (None, line.to_string());
+        }
+
+        // Bundler diagnostics are not turbo/pnpm package-prefixed output.
+        // Their lines carry colons (e.g. `[!] (plugin x) Error: ...` or
+        // `[vite:esbuild] ...`), which the generic prefix splitter below would
+        // misread as `package:task:` prefixes.
+        if trimmed.starts_with('[')
+            || trimmed.starts_with('✘')
+            || trimmed.starts_with("error during ")
+        {
             return (None, line.to_string());
         }
 
@@ -459,6 +520,165 @@ impl NpmParser {
             }
             None
         })
+    }
+
+    /// Parse diagnostics emitted by bundlers/transpilers (Vite, tsup,
+    /// esbuild, webpack, Rollup, Next.js). These formats differ from plain
+    /// ESLint/tsc output and were previously reduced to a generic `ERROR`
+    /// line without a file/line location.
+    ///
+    /// Recognised shapes:
+    /// - `src/app.ts:3:7: ERROR: message` (esbuild / tsup / Vite)
+    /// - `✘ [ERROR] message` followed by `src/app.ts:3:7:` (esbuild)
+    /// - `ERROR in ./src/app.js 3:0-20` plus the message line (webpack)
+    /// - `[!] (plugin x) Error: message` plus `file (3:7)` (Rollup)
+    /// - `error during build:` plus `Error: message` (Vite)
+    fn parse_bundler_error(&self, lines: &[String], index: usize) -> (Option<Issue>, usize) {
+        let line = lines[index].trim();
+        if line.is_empty() {
+            return (None, index + 1);
+        }
+
+        if let Some(issue) = self.parse_colon_error(line) {
+            return (Some(issue), index + 1);
+        }
+
+        if let Some(message) = line.strip_prefix("✘ [ERROR] ") {
+            let (file, line_no, column) = self.find_following_location(lines, index + 1);
+            let location = build_location(file, line_no, column);
+            return (
+                Some(Issue::new(
+                    IssueLevel::Error,
+                    message.trim().to_string(),
+                    location,
+                )),
+                index + 1,
+            );
+        }
+
+        if let Some(rest) = line.strip_prefix("ERROR in ") {
+            let (file, line_no, column) = split_position(rest)
+                .map(|(file, line_no, column)| (Some(file), line_no, column))
+                .unwrap_or((None, None, None));
+            let next_message = lines
+                .get(index + 1)
+                .map(|line| line.trim())
+                .filter(|line| !line.is_empty())
+                .map(str::to_string);
+            let message = next_message
+                .clone()
+                .unwrap_or_else(|| "Webpack build error".to_string());
+            let location = build_location(file, line_no, column);
+            let consumed = if next_message.is_some() { 2 } else { 1 };
+            return (
+                Some(Issue::new(IssueLevel::Error, message, location)),
+                (index + consumed).min(lines.len()),
+            );
+        }
+
+        if let Some(rest) = line.strip_prefix("[!] ") {
+            let message = rest.trim();
+            if message.is_empty() {
+                return (None, index + 1);
+            }
+            let (file, line_no, column) = self.find_rollup_location(lines, index + 1);
+            let location = build_location(file, line_no, column);
+            return (
+                Some(Issue::new(
+                    IssueLevel::Error,
+                    message.to_string(),
+                    location,
+                )),
+                index + 1,
+            );
+        }
+
+        if line == "error during build:" || line == "error during prerender:" {
+            if let Some(next) = lines.get(index + 1).map(|line| line.trim()) {
+                if !next.is_empty() {
+                    return (
+                        Some(Issue::new(
+                            IssueLevel::Error,
+                            next.to_string(),
+                            Location::new("unknown"),
+                        )),
+                        index + 2,
+                    );
+                }
+            }
+        }
+
+        (None, index + 1)
+    }
+
+    /// Parse the `path:line:column: ERROR: message` shape.
+    fn parse_colon_error(&self, line: &str) -> Option<Issue> {
+        let re = regex::Regex::new(
+            r"^(?P<file>.+?):(?P<line>\d+):(?P<column>\d+):\s*(?:ERROR|error|Error):\s*(?P<message>.+)$",
+        )
+        .ok()?;
+        let captures = re.captures(line)?;
+        let file = captures.name("file")?.as_str().trim();
+        let line_no = captures.name("line")?.as_str().parse::<u32>().ok()?;
+        let column = captures.name("column")?.as_str().parse::<u32>().ok()?;
+        let message = captures.name("message")?.as_str().trim();
+        Some(Issue::new(
+            IssueLevel::Error,
+            message.to_string(),
+            Location::new(file.to_string())
+                .with_line(line_no)
+                .with_column(column),
+        ))
+    }
+
+    fn find_following_location(
+        &self,
+        lines: &[String],
+        start: usize,
+    ) -> (Option<String>, Option<u32>, Option<u32>) {
+        let re = regex::Regex::new(r"^(?P<file>\S+):(?P<line>\d+):(?P<column>\d+):?$").ok();
+        for line in lines.iter().skip(start).take(5) {
+            let trimmed = line.trim();
+            if let Some(re) = re.as_ref() {
+                if let Some(captures) = re.captures(trimmed) {
+                    let file = captures.name("file").map(|m| m.as_str().to_string());
+                    let line_no = captures
+                        .name("line")
+                        .and_then(|m| m.as_str().parse::<u32>().ok());
+                    let column = captures
+                        .name("column")
+                        .and_then(|m| m.as_str().parse::<u32>().ok());
+                    return (file, line_no, column);
+                }
+            }
+        }
+        (None, None, None)
+    }
+
+    fn find_rollup_location(
+        &self,
+        lines: &[String],
+        start: usize,
+    ) -> (Option<String>, Option<u32>, Option<u32>) {
+        let paren = regex::Regex::new(r"^(?P<file>.+?)\s+\((?P<line>\d+):(?P<column>\d+)\)$").ok();
+        let colon = regex::Regex::new(r"^(?P<file>\S+):(?P<line>\d+):(?P<column>\d+)$").ok();
+
+        for line in lines.iter().skip(start).take(3) {
+            let trimmed = line.trim();
+            for re in [paren.as_ref(), colon.as_ref()].into_iter().flatten() {
+                if let Some(captures) = re.captures(trimmed) {
+                    let file = captures.name("file").map(|m| m.as_str().to_string());
+                    let line_no = captures
+                        .name("line")
+                        .and_then(|m| m.as_str().parse::<u32>().ok());
+                    let column = captures
+                        .name("column")
+                        .and_then(|m| m.as_str().parse::<u32>().ok());
+                    return (file, line_no, column);
+                }
+            }
+        }
+        (None, None, None)
     }
 
     fn parse_generic_error(&self, line: &str) -> Option<Issue> {
@@ -988,55 +1208,96 @@ impl OutputParser for NpmParser {
                 continue;
             }
 
-            // Prioritize parsing of TypeScript formats (formats with parentheses)
-            if let Some(mut issue) = self.parse_typescript_format(line) {
-                // Add package information
-                if let Some(ref pkg) = current_package {
-                    issue = issue.with_package(pkg);
+            // Vite's dedicated failure markers belong to bundler output. When
+            // the resolved tool is not a bundler, skip the marker and its
+            // paired `Error:` line instead of letting the generic fallback
+            // report them as lint/type diagnostics.
+            if !self.allows_bundler() {
+                let trimmed = line.trim();
+                if trimmed == "error during build:" || trimmed == "error during prerender:" {
+                    i += 1;
+                    if i < lines_with_packages.len()
+                        && lines_with_packages[i].1.trim().starts_with("Error:")
+                    {
+                        i += 1;
+                    }
+                    continue;
                 }
-                issues.push(issue);
-                i += 1;
-                continue;
+            }
+
+            // Prioritize parsing of TypeScript formats (formats with parentheses)
+            if self.allows_typescript() {
+                if let Some(mut issue) = self.parse_typescript_format(line) {
+                    // Add package information
+                    if let Some(ref pkg) = current_package {
+                        issue = issue.with_package(pkg);
+                    }
+                    issues.push(issue);
+                    i += 1;
+                    continue;
+                }
+            }
+
+            // Bundler/transpiler diagnostics (Vite, tsup, esbuild, webpack,
+            // Rollup, Next.js). These have their own error shapes and are only
+            // enabled when the resolved tool is a bundler (or the tool is
+            // unknown, preserving the generic multi-format fallback).
+            if self.allows_bundler() {
+                let (bundler_issue_opt, new_index) = self.parse_bundler_error(&plain_lines, i);
+                if let Some(mut issue) = bundler_issue_opt {
+                    if let Some(ref pkg) = current_package {
+                        issue = issue.with_package(pkg);
+                    }
+                    issues.push(issue);
+                    i = new_index;
+                    continue;
+                }
             }
 
             // Next.js build output format: "./path/file.tsx\nError: message"
-            let (next_issue_opt, new_index) = self.parse_next_build_pair(&plain_lines, i);
-            if let Some(mut issue) = next_issue_opt {
-                if let Some(ref pkg) = current_package {
-                    issue = issue.with_package(pkg);
+            if self.allows_next() {
+                let (next_issue_opt, new_index) = self.parse_next_build_pair(&plain_lines, i);
+                if let Some(mut issue) = next_issue_opt {
+                    if let Some(ref pkg) = current_package {
+                        issue = issue.with_package(pkg);
+                    }
+                    issues.push(issue);
+                    i = new_index;
+                    continue;
                 }
-                issues.push(issue);
-                i = new_index;
-                continue;
             }
 
             // Parsing the ESLint Format
-            let (issue_opt, new_index) = self.parse_eslint_format(
-                &lines_with_packages,
-                i,
-                current_package.as_deref(),
-            );
-            if let Some(mut issue) = issue_opt {
-                // Add package information
-                if let Some(ref pkg) = current_package {
-                    issue.package = Some(pkg.clone());
+            if self.allows_eslint() {
+                let (issue_opt, new_index) = self.parse_eslint_format(
+                    &lines_with_packages,
+                    i,
+                    current_package.as_deref(),
+                );
+                if let Some(mut issue) = issue_opt {
+                    // Add package information
+                    if let Some(ref pkg) = current_package {
+                        issue.package = Some(pkg.clone());
+                    }
+                    issues.push(issue);
+                    i = new_index;
+                    continue;
                 }
-                issues.push(issue);
-                i = new_index;
-                continue;
             }
 
             // Prettier output format: standalone file paths or [error]/[warn] lines
             // Must come after ESLint to avoid stealing ESLint context lines
-            let (prettier_issue_opt, new_index) =
-                self.parse_prettier_line_with_context(&plain_lines, i);
-            if let Some(mut issue) = prettier_issue_opt {
-                if let Some(ref pkg) = current_package {
-                    issue = issue.with_package(pkg);
+            if self.allows_prettier() {
+                let (prettier_issue_opt, new_index) =
+                    self.parse_prettier_line_with_context(&plain_lines, i);
+                if let Some(mut issue) = prettier_issue_opt {
+                    if let Some(ref pkg) = current_package {
+                        issue = issue.with_package(pkg);
+                    }
+                    issues.push(issue);
+                    i = new_index;
+                    continue;
                 }
-                issues.push(issue);
-                i = new_index;
-                continue;
             }
 
             // Parsing NPM Errors
@@ -1569,6 +1830,28 @@ impl NpmParser {
     }
 }
 
+fn build_location(file: Option<String>, line: Option<u32>, column: Option<u32>) -> Location {
+    let mut location = Location::new(file.unwrap_or_else(|| "unknown".to_string()));
+    if let Some(line) = line {
+        location = location.with_line(line);
+    }
+    if let Some(column) = column {
+        location = location.with_column(column);
+    }
+    location
+}
+
+/// Split a trailing `file line:column` position such as
+/// `./src/app.js 3:0-20` into its parts.
+fn split_position(text: &str) -> Option<(String, Option<u32>, Option<u32>)> {
+    let (file, position) = text.rsplit_once(' ')?;
+    let first = position.split('-').next().unwrap_or(position);
+    let mut parts = first.split(':');
+    let line = parts.next().and_then(|value| value.parse::<u32>().ok());
+    let column = parts.next().and_then(|value| value.parse::<u32>().ok());
+    Some((file.to_string(), line, column))
+}
+
 /// Report whether a line is Vitest's per-test count summary.
 ///
 /// The line looks like `      Tests  2 failed | 2 passed (4)`. It must be
@@ -1597,6 +1880,92 @@ fn is_vitest_tests_summary_line(line: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // ── Tool-specific dispatch ──────────────────────────────────────
+
+    #[test]
+    fn test_for_tool_eslint_parses_eslint_output() {
+        let parser = NpmParser::for_tool(NpmTool::Eslint);
+        let output = "src/index.ts\n  4:7  error  'unusedVar' is assigned a value but never used  @typescript-eslint/no-unused-vars\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].location.file_path, "src/index.ts");
+        assert_eq!(issues[0].location.line_number, Some(4));
+    }
+
+    #[test]
+    fn test_for_tool_prettier_ignores_eslint_diagnostics() {
+        let parser = NpmParser::for_tool(NpmTool::Prettier);
+        let output = "src/index.ts\n  4:7  error  unexpected token  no-unused-vars\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert!(
+            issues.is_empty(),
+            "ESLint output must not be read as Prettier: {issues:?}"
+        );
+    }
+
+    #[test]
+    fn test_bundler_webpack_error() {
+        let parser = NpmParser::for_tool(NpmTool::Webpack);
+        let output = "ERROR in ./src/app.js 3:0-20\nModule not found: Error: Can't resolve './missing' in '/project/src'\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].location.file_path, "./src/app.js");
+        assert_eq!(issues[0].location.line_number, Some(3));
+        assert_eq!(issues[0].location.column_number, Some(0));
+    }
+
+    #[test]
+    fn test_bundler_esbuild_error() {
+        let parser = NpmParser::for_tool(NpmTool::Esbuild);
+        let output = "✘ [ERROR] Could not resolve \"./missing\"\n\n    src/index.ts:1:19:\n      1 │ import x from './missing'\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].message, "Could not resolve \"./missing\"");
+        assert_eq!(issues[0].location.file_path, "src/index.ts");
+        assert_eq!(issues[0].location.line_number, Some(1));
+        assert_eq!(issues[0].location.column_number, Some(19));
+    }
+
+    #[test]
+    fn test_bundler_rollup_error() {
+        let parser = NpmParser::for_tool(NpmTool::Rollup);
+        let output = "[!] (plugin typescript) Error: TS2304: Cannot find name 'foo'.\nsrc/file.ts (2:1)\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(
+            issues[0].message,
+            "(plugin typescript) Error: TS2304: Cannot find name 'foo'."
+        );
+        assert_eq!(issues[0].location.file_path, "src/file.ts");
+        assert_eq!(issues[0].location.line_number, Some(2));
+        assert_eq!(issues[0].location.column_number, Some(1));
+    }
+
+    #[test]
+    fn test_bundler_vite_failure_without_location() {
+        let parser = NpmParser::for_tool(NpmTool::Vite);
+        let output = "error during build:\nError: Could not resolve entry module \"index.html\".\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 1);
+        assert_eq!(issues[0].location.file_path, "unknown");
+    }
+
+    #[test]
+    fn test_bundler_shape_respects_tool_hint() {
+        let webpack_output =
+            "ERROR in ./src/app.js 3:0-20\nModule not found: Error: Can't resolve './missing'\n";
+        let vite = NpmParser::for_tool(NpmTool::Vite);
+        let lint = NpmParser::for_tool(NpmTool::Eslint);
+
+        let with_bundler_hint = vite.parse(webpack_output).data_or_default_owned();
+        let with_lint_hint = lint.parse(webpack_output).data_or_default_owned();
+
+        assert_eq!(with_bundler_hint[0].location.file_path, "./src/app.js");
+        // With a lint hint the bundler format is not enabled, so the generic
+        // error fallback yields an unknown location.
+        assert_eq!(with_lint_hint[0].location.file_path, "unknown");
+    }
 
     // ── Vitest summary parsing ──────────────────────────────────────
 

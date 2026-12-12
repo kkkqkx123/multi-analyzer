@@ -170,22 +170,26 @@ fn test_npm_typecheck() {
 #[test]
 fn test_npm_audit() {
     let r = assert_classified_as("npm audit --production", "npm");
-    assert_subcommand(&r, "run audit");
+    // `npm audit` is a built-in command, not a script; it must not be
+    // rewritten to `run audit`.
+    assert_subcommand(&r, "audit");
 }
 
 #[test]
 fn test_npm_custom_script() {
-    // "npm run build" doesn't match lint|typecheck|audit|test, falls through to catch-all
+    // Any explicitly-run script is routed to the npm analyzer; the script
+    // name is resolved from package.json by the analyzer, not here.
     let r = assert_classified_as("npm run build", "npm");
-    // The fallback rule pattern "^npm\s+(?:run\s+)?(\S+)" with template "run {1}"
-    // captures "build" as group 1, producing "run build"
     assert_subcommand(&r, "run build");
 }
 
 #[test]
-fn test_npm_custom_fallback() {
-    let r = assert_classified_as("npm install", "npm");
-    assert_subcommand(&r, "run install");
+fn test_npm_builtin_not_analyzed() {
+    // Built-in package-manager subcommands are not build/lint/test scripts.
+    assert!(matches!(
+        classify_command("npm install"),
+        Classification::Unmatched
+    ));
 }
 
 // ============================================================================
@@ -194,21 +198,22 @@ fn test_npm_custom_fallback() {
 
 #[test]
 fn test_pnpm_run_lint() {
-    // pnpm template is "{2}", extracts the subcommand without the "pnpm" prefix
     let r = assert_classified_as("pnpm run lint", "pnpm");
-    assert_subcommand(&r, "lint");
+    assert_subcommand(&r, "run lint");
 }
 
 #[test]
 fn test_pnpm_typecheck() {
     let r = assert_classified_as("pnpm run typecheck", "pnpm");
-    assert_subcommand(&r, "typecheck");
+    assert_subcommand(&r, "run typecheck");
 }
 
 #[test]
 fn test_pnpm_exec_tsc() {
+    // `pnpm exec tsc` is normalized to the script-oriented subcommand; the
+    // analyzer turns it back into `pnpm exec tsc` when executing.
     let r = assert_classified_as("pnpm exec tsc", "pnpm");
-    assert_subcommand(&r, "exec tsc");
+    assert_subcommand(&r, "run tsc");
 }
 
 #[test]

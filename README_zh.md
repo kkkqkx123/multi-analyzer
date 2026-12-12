@@ -7,7 +7,7 @@
 - **多语言支持**：分析来自各种构建工具的错误
   - Rust/Cargo: `check`、`clippy`、`build`、`fmt`、`test`、`nextest run/list/archive`
   - Python: `mypy`（含 `--strict`）、`pytest`、`ruff check/format`、`black`、`ty`
-  - Node.js: `npm`/`pnpm`/`yarn` 的 `lint`、`typecheck`（也接受 `type-check`）、`audit`、`test`；支持直接调用 `tsc`/`eslint`/`prettier`（含 `npx` 前缀），自动规范化为对应包管理器的 exec 形式；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest、Next.js build 输出
+  - Node.js: `npm`/`pnpm`/`yarn` 脚本按原样执行，并从 `package.json` 解析脚本实际调用的工具（`vite`、`tsup`、`tsc`、`eslint`、`prettier`、`vitest`、`jest`、`playwright`、`next`、`biome`、`oxlint`、`webpack`、`rollup`、`esbuild`、`prisma`、`turbo`），据此选择解析器；支持直接调用这些工具（含 `npx` 前缀），自动规范化为对应包管理器的 exec 形式；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest/Mocha/Playwright、Next.js 以及打包器/esbuild 输出
   - Java: Maven `compile/test/verify/package`、Gradle `compileJava/test/check`
   - Go: `go build/test/vet/fmt`、`gofmt`、`golangci-lint run`
   - .NET: `dotnet build/test/format`

@@ -327,3 +327,92 @@ fn test_npm_analyzers_registered_for_node_tools() {
         .collect();
     assert_eq!(stacks, vec!["npm", "pnpm", "yarn"]);
 }
+
+// ===========================================================================
+// Bundler / test-runner tools (vite, tsup, vitest, next, biome)
+// ===========================================================================
+
+#[test]
+fn test_rewrite_vite_build() {
+    let (stack, subcommand, _) = rewrite_command("vite build").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run vite build");
+}
+
+#[test]
+fn test_rewrite_npx_tsup() {
+    let (stack, subcommand, _) = rewrite_command("npx tsup src/index.ts").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run tsup src/index.ts");
+}
+
+#[test]
+fn test_rewrite_vitest_run() {
+    let (stack, subcommand, _) = rewrite_command("vitest run").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run vitest run");
+}
+
+#[test]
+fn test_rewrite_next_build() {
+    let (stack, subcommand, _) = rewrite_command("next build").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run next build");
+}
+
+#[test]
+fn test_rewrite_biome_check() {
+    let (stack, subcommand, _) = rewrite_command("biome check .").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run biome check .");
+}
+
+#[test]
+fn test_rewrite_npm_run_arbitrary_script() {
+    // The script name is not a dispatch key: any `npm run <script>` is routed
+    // to the npm analyzer, which resolves the tool from package.json.
+    let (stack, subcommand, _) = rewrite_command("npm run deploy:prod").unwrap();
+    assert_eq!(stack, TechStack::Npm);
+    assert_eq!(subcommand, "run deploy:prod");
+}
+
+#[test]
+fn test_build_tool_command_vitest_pnpm() {
+    let analyzer = NpmAnalyzer::pnpm();
+    let options = TestOptions {
+        command: "run vitest run".to_string(),
+        ..Default::default()
+    };
+    let builder = analyzer.build_test_command(&options);
+    assert_eq!(builder.command_string(), "pnpm exec vitest run");
+}
+
+#[test]
+fn test_build_tool_command_vite_yarn() {
+    let analyzer = NpmAnalyzer::yarn();
+    let options = TestOptions {
+        command: "run vite build".to_string(),
+        ..Default::default()
+    };
+    let builder = analyzer.build_test_command(&options);
+    assert_eq!(builder.command_string(), "yarn vite build");
+}
+
+#[test]
+fn test_npm_script_tool_resolution() {
+    use analyzer::plugins::npm::{NpmTool, ScriptResolver};
+    use std::collections::HashMap;
+
+    let scripts = HashMap::from([
+        ("build".to_string(), "tsup src/index.ts".to_string()),
+        ("test".to_string(), "jest --runInBand".to_string()),
+        ("e2e".to_string(), "playwright test".to_string()),
+    ]);
+    let analyzer = NpmAnalyzer::npm().with_resolver(ScriptResolver::from_scripts(scripts));
+
+    // Tools come from the script body, not the script name.
+    assert_eq!(analyzer.resolve_tool("run build"), Some(NpmTool::Tsup));
+    assert_eq!(analyzer.resolve_tool("run e2e"), Some(NpmTool::Playwright));
+    assert_eq!(analyzer.resolve_tool("run test"), Some(NpmTool::Jest));
+    assert_eq!(analyzer.resolve_tool("run missing"), None);
+}

@@ -94,30 +94,95 @@ pub const RUST_RULES: &[CommandRule] = &[
 /// Node.js ecosystem rules
 pub const NODE_RULES: &[CommandRule] = &[
     CommandRule {
-        pattern: r"^npm\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
+        // `npm audit` is a built-in command, not a script.
+        pattern: r"^npm\s+audit\b",
         tech_stack: TechStack::Npm,
-        subcommand_template: "run {2}",
+        subcommand_template: "audit",
         prefixes: &["npm"],
         category: "Node.js",
     },
     CommandRule {
-        // Generic: pnpm [any flags/args] [run] <subcommand>
-        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|type-check|audit|test|exec\s+tsc)",
+        // `npm test` / `npm start` are built-in script aliases.
+        pattern: r"^npm\s+(test|start)\b",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Any explicitly-run script. The script name is not a dispatch key;
+        // the analyzer reads package.json and resolves the tool it invokes.
+        pattern: r"^npm\s+run\s+(\S+)",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `npm lint` / `npm typecheck` are shorthand for `npm run <script>`.
+        pattern: r"^npm\s+(lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `pnpm audit` is a built-in command, not a script.
+        pattern: r"^pnpm\s+audit\b",
         tech_stack: TechStack::Pnpm,
-        subcommand_template: "{1}",
+        subcommand_template: "audit",
         prefixes: &["pnpm"],
         category: "Node.js",
     },
     CommandRule {
-        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
+        // Any explicitly-run script, resolved through package.json.
+        pattern: r"^pnpm\s+run\s+(\S+)",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `pnpm exec <tool>`: the analyzer normalizes the exec form.
+        pattern: r"^pnpm\s+exec\s+(\S+)",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^pnpm\s+(test|lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `yarn audit` is a built-in command, not a script.
+        pattern: r"^yarn\s+audit\b",
         tech_stack: TechStack::Yarn,
-        subcommand_template: "run {2}",
+        subcommand_template: "audit",
         prefixes: &["yarn"],
         category: "Node.js",
     },
     CommandRule {
-        // Playwright E2E runner. Mapped to the npm stack; the analyzer
-        // normalizes the subcommand to `npx playwright test --reporter=json`.
+        pattern: r"^yarn\s+run\s+(\S+)",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^yarn\s+(test|lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    // Direct tool invocations. The tool is explicit in the command, so no
+    // package.json resolution is needed; the analyzer normalizes these to the
+    // package manager's exec form.
+    CommandRule {
         pattern: r"^(?:playwright|npx playwright)\s+test",
         tech_stack: TechStack::Npm,
         subcommand_template: "run playwright test",
@@ -125,8 +190,6 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Prisma CLI. Mapped to the npm stack; the analyzer normalizes the
-        // subcommand to `npx prisma <rest>`.
         pattern: r"^(?:prisma|npx prisma)\s+(migrate|validate|generate|db\s+push)",
         tech_stack: TechStack::Npm,
         subcommand_template: "run prisma {1}",
@@ -134,9 +197,6 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct TypeScript compiler invocation (e.g. `tsc --noEmit`).
-        // Mapped to the npm stack; the analyzer normalizes the subcommand
-        // to `npx tsc <rest>`.
         pattern: r"^(?:tsc|npx tsc)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run tsc {1}",
@@ -144,7 +204,6 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct ESLint invocation (e.g. `eslint src` / `npx eslint .`).
         pattern: r"^(?:eslint|npx eslint)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run eslint {1}",
@@ -152,11 +211,94 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct Prettier invocation (e.g. `prettier --check .`).
         pattern: r"^(?:prettier|npx prettier)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run prettier {1}",
         prefixes: &["prettier", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:vitest|npx vitest)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run vitest {1}",
+        prefixes: &["vitest", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:jest|npx jest)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run jest {1}",
+        prefixes: &["jest", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:mocha|npx mocha)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run mocha {1}",
+        prefixes: &["mocha", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:vite|npx vite)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run vite {1}",
+        prefixes: &["vite", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:tsup|npx tsup)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run tsup {1}",
+        prefixes: &["tsup", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:next|npx next)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run next {1}",
+        prefixes: &["next", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:webpack|npx webpack)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run webpack {1}",
+        prefixes: &["webpack", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:rollup|npx rollup)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run rollup {1}",
+        prefixes: &["rollup", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:esbuild|npx esbuild)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run esbuild {1}",
+        prefixes: &["esbuild", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:biome|npx biome)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run biome {1}",
+        prefixes: &["biome", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:oxlint|npx oxlint)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run oxlint {1}",
+        prefixes: &["oxlint", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:turbo|npx turbo)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run turbo {1}",
+        prefixes: &["turbo", "npx"],
         category: "Node.js",
     },
 ];
@@ -462,13 +604,6 @@ pub const CPP_RULES: &[CommandRule] = &[
 /// Broad fallback rules evaluated after all specific categories
 pub const FALLBACK_RULES: &[CommandRule] = &[
     CommandRule {
-        pattern: r"^npm\s+(?:run\s+)?(\S+)",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run {1}",
-        prefixes: &["npm"],
-        category: "Fallback",
-    },
-    CommandRule {
         pattern: r"^dotnet\s+(\S+)",
         tech_stack: TechStack::Dotnet,
         subcommand_template: "{1}",
@@ -499,30 +634,95 @@ pub const RULES: &[CommandRule] = &[
     },
     // ============ Node.js ============
     CommandRule {
-        pattern: r"^npm\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
+        // `npm audit` is a built-in command, not a script.
+        pattern: r"^npm\s+audit\b",
         tech_stack: TechStack::Npm,
-        subcommand_template: "run {2}",
+        subcommand_template: "audit",
         prefixes: &["npm"],
         category: "Node.js",
     },
     CommandRule {
-        // Generic: pnpm [any flags/args] [run] <subcommand>
-        pattern: r"^pnpm\s+(?:\S+\s+)*(?:run\s+)?(lint|typecheck|type-check|audit|test|exec\s+tsc)",
+        // `npm test` / `npm start` are built-in script aliases.
+        pattern: r"^npm\s+(test|start)\b",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Any explicitly-run script. The script name is not a dispatch key;
+        // the analyzer reads package.json and resolves the tool it invokes.
+        pattern: r"^npm\s+run\s+(\S+)",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `npm lint` / `npm typecheck` are shorthand for `npm run <script>`.
+        pattern: r"^npm\s+(lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run {1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `pnpm audit` is a built-in command, not a script.
+        pattern: r"^pnpm\s+audit\b",
         tech_stack: TechStack::Pnpm,
-        subcommand_template: "{1}",
+        subcommand_template: "audit",
         prefixes: &["pnpm"],
         category: "Node.js",
     },
     CommandRule {
-        pattern: r"^yarn\s+(run\s+)?(lint|typecheck|type-check|audit|test)",
+        // Any explicitly-run script, resolved through package.json.
+        pattern: r"^pnpm\s+run\s+(\S+)",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `pnpm exec <tool>`: the analyzer normalizes the exec form.
+        pattern: r"^pnpm\s+exec\s+(\S+)",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^pnpm\s+(test|lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "run {1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // `yarn audit` is a built-in command, not a script.
+        pattern: r"^yarn\s+audit\b",
         tech_stack: TechStack::Yarn,
-        subcommand_template: "run {2}",
+        subcommand_template: "audit",
         prefixes: &["yarn"],
         category: "Node.js",
     },
     CommandRule {
-        // Playwright E2E runner. Mapped to the npm stack; the analyzer
-        // normalizes the subcommand to `npx playwright test --reporter=json`.
+        pattern: r"^yarn\s+run\s+(\S+)",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^yarn\s+(test|lint|typecheck|type-check)\b",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    // Direct tool invocations. The tool is explicit in the command, so no
+    // package.json resolution is needed; the analyzer normalizes these to the
+    // package manager's exec form.
+    CommandRule {
         pattern: r"^(?:playwright|npx playwright)\s+test",
         tech_stack: TechStack::Npm,
         subcommand_template: "run playwright test",
@@ -530,8 +730,6 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Prisma CLI. Mapped to the npm stack; the analyzer normalizes the
-        // subcommand to `npx prisma <rest>`.
         pattern: r"^(?:prisma|npx prisma)\s+(migrate|validate|generate|db\s+push)",
         tech_stack: TechStack::Npm,
         subcommand_template: "run prisma {1}",
@@ -539,9 +737,6 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct TypeScript compiler invocation (e.g. `tsc --noEmit`).
-        // Mapped to the npm stack; the analyzer normalizes the subcommand
-        // to `npx tsc <rest>`.
         pattern: r"^(?:tsc|npx tsc)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run tsc {1}",
@@ -549,7 +744,6 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct ESLint invocation (e.g. `eslint src` / `npx eslint .`).
         pattern: r"^(?:eslint|npx eslint)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run eslint {1}",
@@ -557,11 +751,94 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
-        // Direct Prettier invocation (e.g. `prettier --check .`).
         pattern: r"^(?:prettier|npx prettier)\b\s*(.*)$",
         tech_stack: TechStack::Npm,
         subcommand_template: "run prettier {1}",
         prefixes: &["prettier", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:vitest|npx vitest)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run vitest {1}",
+        prefixes: &["vitest", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:jest|npx jest)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run jest {1}",
+        prefixes: &["jest", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:mocha|npx mocha)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run mocha {1}",
+        prefixes: &["mocha", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:vite|npx vite)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run vite {1}",
+        prefixes: &["vite", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:tsup|npx tsup)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run tsup {1}",
+        prefixes: &["tsup", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:next|npx next)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run next {1}",
+        prefixes: &["next", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:webpack|npx webpack)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run webpack {1}",
+        prefixes: &["webpack", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:rollup|npx rollup)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run rollup {1}",
+        prefixes: &["rollup", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:esbuild|npx esbuild)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run esbuild {1}",
+        prefixes: &["esbuild", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:biome|npx biome)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run biome {1}",
+        prefixes: &["biome", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:oxlint|npx oxlint)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run oxlint {1}",
+        prefixes: &["oxlint", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        pattern: r"^(?:turbo|npx turbo)\b\s*(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run turbo {1}",
+        prefixes: &["turbo", "npx"],
         category: "Node.js",
     },
     // ============ Python ============
@@ -838,14 +1115,6 @@ pub const RULES: &[CommandRule] = &[
         category: "C++",
     },
     // ============ Broad fallback patterns (lower priority, after specific rules) ============
-    // npm: any subcommand not covered above (handle `npm run <script>` and `npm <cmd>`)
-    CommandRule {
-        pattern: r"^npm\s+(?:run\s+)?(\S+)",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run {1}",
-        prefixes: &["npm"],
-        category: "Fallback",
-    },
     // dotnet: any subcommand not covered above
     CommandRule {
         pattern: r"^dotnet\s+(\S+)",
