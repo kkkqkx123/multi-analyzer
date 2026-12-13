@@ -305,7 +305,8 @@ fn test_go_parser_specific_patterns() {
     assert_eq!(issues[0].location.file_path, "main.go");
     assert_eq!(issues[0].location.line_number, Some(20));
     assert_eq!(issues[0].location.column_number, Some(3));
-    assert_eq!(issues[0].context, Some("linter: errcheck".to_string()));
+    assert_eq!(issues[0].code, Some("errcheck".to_string()));
+    assert!(issues[0].context.is_none());
 
     // Test golangci-lint with error code
     let lint_with_code = "main.go:25:5: SA1000: invalid regular expression (staticcheck)";

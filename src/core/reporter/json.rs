@@ -143,6 +143,12 @@ impl Reporter for JsonReporter {
                     "      \"message\": \"{}\",\n",
                     escape_json_str(&issue.message)
                 ));
+                if let Some(ctx) = &issue.context {
+                    json.push_str(&format!(
+                        "      \"context\": \"{}\",\n",
+                        escape_json_str(ctx)
+                    ));
+                }
                 json.push_str("      \"location\": {\n");
                 json.push_str(&format!(
                     "        \"file\": \"{}\"",
@@ -341,6 +347,33 @@ mod tests {
             Location::new("src/lib.rs").with_line(20),
         ));
         r
+    }
+
+    fn context_result() -> AnalysisResult {
+        let mut r = AnalysisResult::new();
+        r.add_issue(
+            Issue::new(
+                IssueLevel::Error,
+                "Test failed: test_parse_foo",
+                Location::new("tests/foo.rs").with_line(3),
+            )
+            .with_context("assertion failed: left == right"),
+        );
+        r
+    }
+
+    #[test]
+    fn test_json_includes_context() {
+        let reporter = JsonReporter::new();
+        let report = reporter.generate(&context_result()).unwrap();
+        assert!(report.contains("\"context\": \"assertion failed: left == right\""));
+    }
+
+    #[test]
+    fn test_json_omits_context_when_none() {
+        let reporter = JsonReporter::new();
+        let report = reporter.generate(&sample_result()).unwrap();
+        assert!(!report.contains("\"context\""));
     }
 
     #[test]

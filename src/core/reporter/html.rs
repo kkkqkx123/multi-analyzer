@@ -213,14 +213,26 @@ impl Reporter for HtmlReporter {
                         .map(|c| format!(" [{}]", c))
                         .unwrap_or_default();
 
+                    let context_html = issue
+                        .context
+                        .as_ref()
+                        .map(|c| {
+                            format!(
+                                "<div class=\"context\">{}</div>",
+                                html_escape(c).replace('\n', "<br>")
+                            )
+                        })
+                        .unwrap_or_default();
+
                     html.push_str(&format!(
-                        "<tr><td class=\"{}\">{}{}</td><td>{}</td><td>{}</td><td>{}</td></tr>\n",
+                        "<tr><td class=\"{}\">{}{}</td><td>{}</td><td>{}</td><td>{}{}</td></tr>\n",
                         level_class,
                         issue.level,
                         code_display,
                         html_escape(&issue.location.file_path),
                         location,
-                        html_escape(&issue.message)
+                        html_escape(&issue.message),
+                        context_html
                     ));
                 }
             }
@@ -407,6 +419,33 @@ mod tests {
             Location::new("src/lib.rs").with_line(20),
         ));
         r
+    }
+
+    fn context_result() -> AnalysisResult {
+        let mut r = AnalysisResult::new();
+        r.add_issue(
+            Issue::new(
+                IssueLevel::Error,
+                "Test failed: test_parse_foo",
+                Location::new("tests/foo.rs").with_line(3),
+            )
+            .with_context("assertion failed: left == right"),
+        );
+        r
+    }
+
+    #[test]
+    fn test_html_includes_context() {
+        let reporter = HtmlReporter::new();
+        let report = reporter.generate(&context_result()).unwrap();
+        assert!(report.contains("<div class=\"context\">assertion failed: left == right</div>"));
+    }
+
+    #[test]
+    fn test_html_no_context_div_without_context() {
+        let reporter = HtmlReporter::new();
+        let report = reporter.generate(&sample_result()).unwrap();
+        assert!(!report.contains("class=\"context\""));
     }
 
     #[test]

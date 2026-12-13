@@ -76,12 +76,18 @@ impl BuildAnalyzer for PytestAnalyzer {
         // Add failed tests as issues
         for test in &parsed.failed_tests {
             if let Some(ref location) = test.location {
-                let issue = crate::core::Issue::new(
+                let mut issue = crate::core::Issue::new(
                     crate::core::IssueLevel::Error,
                     format!("Test failed: {}", test.name),
                     location.clone(),
-                )
-                .with_context(test.failure_details.clone().unwrap_or_default());
+                );
+                if let Some(details) = test
+                    .failure_details
+                    .as_deref()
+                    .filter(|d| !d.trim().is_empty())
+                {
+                    issue = issue.with_context(details.to_string());
+                }
                 result.add_issue(issue);
             }
         }

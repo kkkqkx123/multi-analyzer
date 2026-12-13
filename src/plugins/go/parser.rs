@@ -235,7 +235,9 @@ impl GoParser {
             issue = issue.with_code(c);
         }
         if let Some(linter) = linter_name {
-            issue = issue.with_context(format!("linter: {}", linter));
+            if issue.code.is_none() {
+                issue = issue.with_code(linter);
+            }
         }
 
         Some(issue)
@@ -498,7 +500,8 @@ mod tests {
             issue.message,
             "Error return value of `fmt.Println` is not checked"
         );
-        assert_eq!(issue.context, Some("linter: errcheck".to_string()));
+        assert_eq!(issue.code, Some("errcheck".to_string()));
+        assert!(issue.context.is_none());
         assert!(matches!(issue.level, IssueLevel::Warning));
     }
 
@@ -513,7 +516,7 @@ mod tests {
         assert_eq!(issue.location.column_number, Some(5));
         assert_eq!(issue.code, Some("[SA1000]".to_string()));
         assert_eq!(issue.message, "invalid regular expression");
-        assert_eq!(issue.context, Some("linter: staticcheck".to_string()));
+        assert!(issue.context.is_none());
     }
 
     #[test]

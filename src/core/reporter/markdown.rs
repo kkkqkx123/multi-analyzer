@@ -283,6 +283,11 @@ impl MarkdownReporter {
                             "- {} **{}**{} at line {}: {}\n",
                             level_icon, issue.level, code, location, issue.message
                         ));
+                        if let Some(ctx) = &issue.context {
+                            for ctx_line in ctx.lines() {
+                                report.push_str(&format!("  > {}\n", ctx_line));
+                            }
+                        }
                     }
 
                     if !options.verbose.is_verbose() && file_issues.len() > 5 {
@@ -356,6 +361,11 @@ impl MarkdownReporter {
                         "- {} **{}**{} at line {}: {}\n",
                         level_icon, issue.level, code, location, issue.message
                     ));
+                    if let Some(ctx) = &issue.context {
+                        for ctx_line in ctx.lines() {
+                            report.push_str(&format!("  > {}\n", ctx_line));
+                        }
+                    }
                 }
 
                 if !options.verbose.is_verbose() && issues.len() > 10 {
@@ -550,6 +560,35 @@ mod tests {
             Location::new("src/main.rs").with_line(10).with_column(5),
         ));
         r
+    }
+
+    fn context_result() -> AnalysisResult {
+        let mut r = AnalysisResult::new();
+        r.add_issue(
+            Issue::new(
+                IssueLevel::Error,
+                "Test failed: test_parse_foo",
+                Location::new("tests/foo.rs").with_line(3),
+            )
+            .with_context("assertion failed: left == right"),
+        );
+        r
+    }
+
+    #[test]
+    fn test_markdown_renders_context() {
+        let reporter = MarkdownReporter::new();
+        let report = reporter.generate(&context_result()).unwrap();
+        assert!(report.contains("Test failed: test_parse_foo"));
+        assert!(report.contains("> assertion failed: left == right"));
+    }
+
+    #[test]
+    fn test_markdown_no_context_block_without_context() {
+        let reporter = MarkdownReporter::new();
+        let report = reporter.generate(&single_error_result()).unwrap();
+        assert!(report.contains("undefined reference"));
+        assert!(!report.contains("\n  > "));
     }
 
     fn multi_issue_result() -> AnalysisResult {

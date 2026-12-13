@@ -1,8 +1,9 @@
 //! Raw format reporter for machine-readable output.
 //!
 //! Supports two output modes:
-//! - `raw`: pipe-delimited format (LEVEL|CODE|FILE:LINE:COL|MESSAGE)
-//! - `raw-json`: JSON lines format (one JSON object per line)
+//! - `raw`: pipe-delimited format (LEVEL|CODE|FILE:LINE:COL|MESSAGE|CONTEXT)
+//!   where CONTEXT is `-` when absent and multi-line contexts are joined with spaces
+//! - `raw-json`: JSON lines format (one JSON object per line, `context` is null when absent)
 
 use super::{Reporter, ReporterError};
 use crate::core::types::{AnalysisResult, TestAnalysisResult};
@@ -167,16 +168,21 @@ impl RawReporter {
                 .map(|n| n.to_string())
                 .unwrap_or_default();
             let code = issue.code.as_deref().unwrap_or("-");
+            let context = issue
+                .context
+                .as_deref()
+                .map(|c| c.lines().collect::<Vec<_>>().join(" "))
+                .unwrap_or_else(|| "-".to_string());
             output.push_str(&format!(
-                "{}|{}|{}:{}:{}|{}\n",
-                issue.level, code, issue.location.file_path, line, col, issue.message
+                "{}|{}|{}:{}:{}|{}|{}\n",
+                issue.level, code, issue.location.file_path, line, col, issue.message, context
             ));
         }
         Ok(output)
     }
 
     /// Generate JSON lines output:
-    /// {"level":"error","code":"E0308","file":"src/main.rs","line":10,"column":5,"message":"..."}
+    /// {"level":"error","code":"E0308","file":"src/main.rs","line":10,"column":5,"message":"...","context":"..."}
     fn generate_json_lines(&self, result: &AnalysisResult) -> Result<String, ReporterError> {
         let mut output = String::new();
         let all_issues: Vec<_> = result.issues_by_file.values().flatten().collect();
@@ -196,18 +202,103 @@ impl RawReporter {
                 .as_deref()
                 .map(|c| format!("\"{}\"", c))
                 .unwrap_or_else(|| "null".to_string());
+            let context = issue
+                .context
+                .as_deref()
+                .map(|c| format!("\"{}\"", c.replace('"', "\\\"")))
+                .unwrap_or_else(|| "null".to_string());
 
             output.push_str(&format!(
-                r#"{{"level":"{}","code":{},"file":"{}","line":{},"column":{},"message":"{}"}}"#,
+                r#"{{"level":"{}","code":{},"file":"{}","line":{},"column":{},"message":"{}","context":{}}}"#,
                 issue.level,
                 code,
                 issue.location.file_path.replace('"', "\\\""),
                 line,
                 col,
-                issue.message.replace('"', "\\\"")
+                issue.message.replace('"', "\\\""),
+                context
             ));
             output.push('\n');
         }
         Ok(output)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::core::types::{Issue, IssueLevel, Location};
+
+    fn context_result() -> AnalysisResult {
+        let mut r = AnalysisResult::new();
+        r.add_issue(
+            Issue::new(
+                IssueLevel::Error,
+                "Test failed: foo",
+                Location::new("src/a.rs").with_line(1),
+            )
+            .with_code("E0001")
+            .with_context("assertion failed"),
+        );
+        r
+    }
+
+    fn plain_result() -> AnalysisResult {
+        let mut r = AnalysisResult::new();
+        r.add_issue(Issue::new(
+            IssueLevel::Warning,
+            "unused var",
+            Location::new("src/b.rs").with_line(2),
+        ));
+        r
+    }
+
+    #[test]
+    fn test_pipe_includes_context_column() {
+        let reporter = RawReporter::new();
+        let output = reporter.generate(&context_result()).unwrap();
+        assert!(
+            output.contains("error|E0001|src/a.rs:1:|Test failed: foo|assertion failed"),
+            "actual output: {}",
+            output
+        );
+    }
+
+    #[test]
+    fn test_pipe_context_placeholder_when_absent() {
+        let reporter = RawReporter::new();
+        let output = reporter.generate(&plain_result()).unwrap();
+        assert!(output.ends_with("|-\n"), "actual output: {}", output);
+    }
+
+    #[test]
+    fn test_pipe_multiline_context_joined_with_space() {
+        let mut r = AnalysisResult::new();
+        r.add_issue(
+            Issue::new(
+                IssueLevel::Error,
+                "Test failed: foo",
+                Location::new("src/a.rs").with_line(1),
+            )
+            .with_context("line one\nline two"),
+        );
+        let reporter = RawReporter::new();
+        let output = reporter.generate(&r).unwrap();
+        assert!(output.contains("line one line two"), "actual output: {}", output);
+        assert_eq!(output.lines().count(), 1);
+    }
+
+    #[test]
+    fn test_json_lines_includes_context() {
+        let reporter = RawReporter::new_json_lines();
+        let output = reporter.generate(&context_result()).unwrap();
+        assert!(output.contains(r#""context":"assertion failed""#));
+    }
+
+    #[test]
+    fn test_json_lines_null_context_when_absent() {
+        let reporter = RawReporter::new_json_lines();
+        let output = reporter.generate(&plain_result()).unwrap();
+        assert!(output.contains(r#""context":null"#));
     }
 }

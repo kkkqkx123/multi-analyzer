@@ -156,11 +156,8 @@ impl RubyParser {
                             Location::new(file_path.to_string())
                         };
 
-                        let mut issue = Issue::new(level, message.to_string(), location)
+                        let issue = Issue::new(level, message.to_string(), location)
                             .with_code(format!("RuboCop/{}", cop_name));
-
-                        // Add context about the cop
-                        issue = issue.with_context(format!("cop: {}", cop_name));
                         issues.push(issue);
                     }
                 }

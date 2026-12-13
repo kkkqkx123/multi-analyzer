@@ -69,7 +69,7 @@ fn test_raw_pipe_single_error() {
     );
     let result = make_result(vec![issue]);
     let output = reporter.generate(&result).unwrap();
-    assert_eq!(output, "error|E0308|src/main.rs:42:10|mismatched types\n");
+    assert_eq!(output, "error|E0308|src/main.rs:42:10|mismatched types|-\n");
 }
 
 #[test]
@@ -87,7 +87,7 @@ fn test_raw_pipe_single_warning() {
     let output = reporter.generate(&result).unwrap();
     assert_eq!(
         output,
-        "warning|unused_variables|src/lib.rs:15:|unused variable: x\n"
+        "warning|unused_variables|src/lib.rs:15:|unused variable: x|-\n"
     );
 }
 
@@ -104,7 +104,7 @@ fn test_raw_pipe_no_code() {
     );
     let result = make_result(vec![issue]);
     let output = reporter.generate(&result).unwrap();
-    assert_eq!(output, "info|-|src/docs.rs:1:1|generating docs\n");
+    assert_eq!(output, "info|-|src/docs.rs:1:1|generating docs|-\n");
 }
 
 #[test]
@@ -120,7 +120,7 @@ fn test_raw_pipe_no_line_no_col() {
     );
     let result = make_result(vec![issue]);
     let output = reporter.generate(&result).unwrap();
-    assert_eq!(output, "error|BUILD_ERR|Cargo.toml::|build failed\n");
+    assert_eq!(output, "error|BUILD_ERR|Cargo.toml::|build failed|-\n");
 }
 
 #[test]
