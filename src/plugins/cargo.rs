@@ -1,4 +1,4 @@
-//! Cargo 插件
+//! Cargo plugin
 //! Provide analysis support for Rust/Cargo projects
 
 pub mod analyzer;

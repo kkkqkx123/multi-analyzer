@@ -537,7 +537,7 @@ impl CargoParser {
 impl CargoParser {
     /// Parsing individual test case lines
     fn parse_test_case_line(&self, line: &str) -> Option<TestCase> {
-        // 匹配: "test <name> ... ok/FAILED/ignored"
+        // Matches: "test <name> ... ok/FAILED/ignored"
         let re =
             regex::Regex::new(r"^test\s+(\S+)\s+\.\.\.\s+(ok|FAILED|ignored)(?:\s*\(([^)]+)\))?")
                 .ok()?;
@@ -581,7 +581,7 @@ impl CargoParser {
 
     /// Summary of Parsing Test Results
     fn parse_test_summary(&self, line: &str) -> Option<TestSummary> {
-        // 匹配: "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
+        // Matches: "test result: ok. 5 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out"
         let re = regex::Regex::new(
             r"test result:\s+(ok|FAILED)\.\s+(\d+)\s+passed;\s+(\d+)\s+failed;\s+(\d+)\s+ignored;\s+(\d+)\s+measured;\s+(\d+)\s+filtered out",
         )

@@ -27,8 +27,8 @@ impl MavenParser {
     }
 
     /// Parsing Maven Compile Error/Warning Lines
-    /// 格式: [ERROR] /path/to/File.java:[10,5] error: message
-    /// 格式: [WARNING] /path/to/File.java:[20,10] warning: message
+    /// Format: [ERROR] /path/to/File.java:[10,5] error: message
+    /// Format: [WARNING] /path/to/File.java:[20,10] warning: message
     fn parse_maven_issue_line(&self, line: &str) -> Option<Issue> {
         let trimmed = line.trim();
 

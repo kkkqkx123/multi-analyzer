@@ -123,14 +123,14 @@ impl NpmParser {
     }
 
     /// Parsing Jest Test Case Lines
-    /// 格式: "✓ test name (5 ms)" 或 "✕ test name (5 ms)"
+    /// Format: "✓ test name (5 ms)" or "✕ test name (5 ms)"
     pub(super) fn parse_jest_test_line(&self, line: &str) -> Option<TestCase> {
         let trimmed = line.trim();
 
-        // 通过: "✓ test name"
+        // Pass: "✓ test name"
         if let Some(name) = trimmed.strip_prefix('✓') {
             let name = name.trim();
-            // 提取时间: "test name (5 ms)"
+            // Extract time: "test name (5 ms)"
             let (name, time) = self.extract_time_from_name(name);
             return Some(TestCase {
                 name,
@@ -141,7 +141,7 @@ impl NpmParser {
             });
         }
 
-        // 失败: "✕ test name"
+        // Fail: "✕ test name"
         if let Some(name) = trimmed.strip_prefix('✕') {
             let name = name.trim();
             let (name, time) = self.extract_time_from_name(name);
@@ -154,7 +154,7 @@ impl NpmParser {
             });
         }
 
-        // 跳过: "○ test name"
+        // Skip: "○ test name"
         if let Some(name) = trimmed.strip_prefix('○') {
             let name = name.trim();
             return Some(TestCase {
@@ -170,11 +170,11 @@ impl NpmParser {
     }
 
     /// Parsing Vitest Test Case Lines
-    /// 格式: " ✓ test name 5ms" 或 " ✗ test name 5ms"
+    /// Format: " ✓ test name 5ms" or " ✗ test name 5ms"
     pub(super) fn parse_vitest_test_line(&self, line: &str) -> Option<TestCase> {
         let trimmed = line.trim();
 
-        // 通过: "✓ test name 5ms"
+        // Pass: "✓ test name 5ms"
         if trimmed.starts_with("✓ ") {
             let rest = &trimmed[2..];
             let (name, time) = self.extract_vitest_time(rest);
@@ -187,7 +187,7 @@ impl NpmParser {
             });
         }
 
-        // 失败: "✗ test name 5ms"
+        // Fail: "✗ test name 5ms"
         if trimmed.starts_with("✗ ") {
             let rest = &trimmed[2..];
             let (name, time) = self.extract_vitest_time(rest);
@@ -200,7 +200,7 @@ impl NpmParser {
             });
         }
 
-        // 跳过: "⏭ test name"
+        // Skip: "⏭ test name"
         if trimmed.starts_with("⏭ ") {
             let name = trimmed[2..].trim().to_string();
             return Some(TestCase {
@@ -216,11 +216,11 @@ impl NpmParser {
     }
 
     /// Parsing Mocha Test Case Lines
-    /// 格式: " ✓ test name" 或 " 1) test name"
+    /// Format: " ✓ test name" or " 1) test name"
     pub(super) fn parse_mocha_test_line(&self, line: &str) -> Option<TestCase> {
         let trimmed = line.trim();
 
-        // 通过: "✓ test name"
+        // Pass: "✓ test name"
         if trimmed.starts_with("✓ ") {
             let name = trimmed[2..].trim().to_string();
             return Some(TestCase {
@@ -232,7 +232,7 @@ impl NpmParser {
             });
         }
 
-        // 失败: "1) test name"
+        // Fail: "1) test name"
         if let Some(caps) = regex::Regex::new(r"^\d+\)\s+(.+)$").ok()?.captures(trimmed) {
             let name = caps.get(1)?.as_str().to_string();
             return Some(TestCase {
@@ -248,7 +248,7 @@ impl NpmParser {
     }
 
     /// Extract time from test name
-    /// 格式: "test name (5 ms)" -> ("test name", Some(0.005))
+    /// Format: "test name (5 ms)" -> ("test name", Some(0.005))
     pub(super) fn extract_time_from_name(&self, name: &str) -> (String, Option<f64>) {
         if let Some(start) = name.rfind("(") {
             if let Some(end) = name[start..].find(")") {
@@ -281,7 +281,7 @@ impl NpmParser {
     }
 
     /// Extracting time from Vitest rows
-    /// 格式: "test name 5ms" -> ("test name", Some(0.005))
+    /// Format: "test name 5ms" -> ("test name", Some(0.005))
     pub(super) fn extract_vitest_time(&self, rest: &str) -> (String, Option<f64>) {
         // lookup time from the end
         let parts: Vec<&str> = rest.split_whitespace().collect();
@@ -298,7 +298,7 @@ impl NpmParser {
     }
 
     /// Parsing Jest Test Results Summary
-    /// 格式: "Tests: 5 passed, 1 failed, 2 skipped, 10 total"
+    /// Format: "Tests: 5 passed, 1 failed, 2 skipped, 10 total"
     pub(super) fn parse_jest_summary(&self, line: &str) -> Option<TestSummary> {
         let re = regex::Regex::new(
             r"Tests:\s+(\d+)\s+passed,?\s*(?:(\d+)\s+failed,?)?\s*(?:(\d+)\s+skipped,?)?\s*(?:(\d+)\s+total)?",
@@ -381,7 +381,7 @@ impl NpmParser {
     }
 
     /// Analyzing Mocha Test Results Summary
-    /// 格式: " 5 passing (10ms)" 或 " 5 passing (10ms)\n 1 failing"
+    /// Format: " 5 passing (10ms)" or " 5 passing (10ms)\n 1 failing"
     pub(super) fn parse_mocha_summary(&self, line: &str) -> Option<TestSummary> {
         let re = regex::Regex::new(r"(\d+)\s+passing").ok()?;
         let caps = re.captures(line)?;

@@ -222,7 +222,7 @@ impl BaseParser {
         Some(issue)
     }
 
-    /// 解析带括号的格式：file(line,col): level: message
+    /// Parses the parenthesized format: file(line,col): level: message
     pub fn parse_parentheses_format(&self, line: &str) -> Option<Issue> {
         let trimmed = line.trim();
 

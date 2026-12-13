@@ -3,12 +3,12 @@
 
 
 use std::collections::HashMap;
-use std::io::{BufRead, BufReader};
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Command, ExitStatus, Stdio};
 use std::sync::mpsc;
 use std::thread;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use super::analyzer::AnalyzerError;
 use super::stream::{FilterMode, StreamResult};
@@ -265,7 +265,12 @@ impl CommandBuilder {
         Ok(combined)
     }
 
-    /// Execute command and capture output with full status information
+    /// Execute command and capture output with full status information.
+    ///
+    /// Enforces `options.timeout`: on expiry the child process is killed and
+    /// reaped, then `AnalyzerError::Timeout` is returned. The previous
+    /// implementation blocked on `cmd.output()` inside a worker thread, so a
+    /// timed-out child kept running as an orphan and could never be stopped.
     pub fn execute_with_status(&self) -> Result<CommandOutput, AnalyzerError> {
         let program = resolve_command(&self.program)
             .map(|p| p.to_string_lossy().to_string())
@@ -277,51 +282,83 @@ impl CommandBuilder {
             eprintln!("Running: {} {}", program, self.args.join(" "));
         }
 
-        let (tx, rx) = mpsc::channel();
-        let program = program.to_string();
-        let args = self.args.clone();
-        let timeout = self.options.timeout;
-        let current_dir = self.options.current_dir.clone();
-        let envs = self.options.envs.clone();
+        let mut cmd = Command::new(&program);
+        cmd.args(&self.args)
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped());
 
-        thread::spawn(move || {
-            let mut cmd = Command::new(&program);
-            cmd.args(&args)
-                .stdout(Stdio::piped())
-                .stderr(Stdio::piped());
+        if let Some(dir) = &self.options.current_dir {
+            cmd.current_dir(dir);
+        }
 
-            if let Some(dir) = &current_dir {
-                cmd.current_dir(dir);
-            }
+        for (key, value) in &self.options.envs {
+            cmd.env(key, value);
+        }
 
-            for (key, value) in &envs {
-                cmd.env(key, value);
-            }
-
-            let output = cmd.output();
-            let _ = tx.send(output);
-        });
-
-        let result = rx
-            .recv_timeout(timeout)
-            .map_err(|_| AnalyzerError::Timeout(timeout))?;
-
-        let output = result.map_err(|e| {
+        let mut child = cmd.spawn().map_err(|e| {
             AnalyzerError::CommandFailed(format!(
                 "Failed to execute {}: {}. Hint: Make sure '{}' is installed and in PATH",
                 self.program, e, self.program
             ))
         })?;
 
-        let stdout = String::from_utf8_lossy(&output.stdout).to_string();
-        let stderr = String::from_utf8_lossy(&output.stderr).to_string();
+        let stdout_handle = child.stdout.take().ok_or_else(|| {
+            AnalyzerError::CommandFailed("No child stdout handle".to_string())
+        })?;
+        let stderr_handle = child.stderr.take().ok_or_else(|| {
+            AnalyzerError::CommandFailed("No child stderr handle".to_string())
+        })?;
+
+        // Readers run on threads so the main thread can enforce the timeout
+        // and kill the child: a blocking read can never be interrupted once
+        // started, but the channel receiver can stop waiting at any time.
+        enum Chunk {
+            Stdout(Vec<u8>),
+            Stderr(Vec<u8>),
+        }
+        let (tx, rx) = mpsc::channel::<Chunk>();
+        let tx_out = tx.clone();
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = BufReader::new(stdout_handle).read_to_end(&mut buf);
+            let _ = tx_out.send(Chunk::Stdout(buf));
+        });
+        thread::spawn(move || {
+            let mut buf = Vec::new();
+            let _ = BufReader::new(stderr_handle).read_to_end(&mut buf);
+            let _ = tx.send(Chunk::Stderr(buf));
+        });
+
+        let deadline = Instant::now() + self.options.timeout;
+        let mut stdout_buf: Vec<u8> = Vec::new();
+        let mut stderr_buf: Vec<u8> = Vec::new();
+
+        loop {
+            let remaining = deadline.saturating_duration_since(Instant::now());
+            if remaining.is_zero() {
+                let _ = child.kill();
+                let _ = child.wait();
+                return Err(AnalyzerError::Timeout(self.options.timeout));
+            }
+            match rx.recv_timeout(remaining) {
+                Ok(Chunk::Stdout(buf)) => stdout_buf = buf,
+                Ok(Chunk::Stderr(buf)) => stderr_buf = buf,
+                Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+        }
+
+        let status = child.wait().map_err(AnalyzerError::IoError)?;
+
+        let stdout = String::from_utf8_lossy(&stdout_buf).to_string();
+        let stderr = String::from_utf8_lossy(&stderr_buf).to_string();
         let combined = format!("{}{}", stdout, stderr);
 
         Ok(CommandOutput {
             stdout,
             stderr,
             combined,
-            status: output.status,
+            status,
         })
     }
 
@@ -358,6 +395,10 @@ impl CommandBuilder {
                 let mut cmd = self.build();
                 cmd.stdout(Stdio::piped());
                 cmd.stderr(Stdio::piped());
+                // Never inherit stdin: an interactive prompt (e.g. `prisma
+                // migrate dev`) would block forever waiting for input. A null
+                // stdin makes such tools fail fast or take their defaults.
+                cmd.stdin(Stdio::null());
 
                 if self.options.verbose {
                     // Progress echo goes to stderr (see execute_with_status).
@@ -365,7 +406,10 @@ impl CommandBuilder {
                 }
 
                 let mut child = cmd.spawn().map_err(|e| {
-                    AnalyzerError::CommandFailed(format!("Failed to spawn {}: {}", self.program, e))
+                    AnalyzerError::CommandFailed(format!(
+                        "Failed to spawn {}: {}",
+                        self.program, e
+                    ))
                 })?;
 
                 let stdout = child.stdout.take().ok_or_else(|| {
@@ -410,7 +454,24 @@ impl CommandBuilder {
                 // controls the "Running: ..." echo, not raw capture.
                 let collect_raw = true;
 
-                for msg in rx {
+                // Deadline loop instead of `for msg in rx`: the old unbounded
+                // receive let a hanging tool (interactive prompt, stuck build)
+                // block the analyzer forever, so `AnalyzerError::Timeout`
+                // could never fire on the streaming path.
+                let deadline = Instant::now() + self.options.timeout;
+
+                loop {
+                    let remaining = deadline.saturating_duration_since(Instant::now());
+                    if remaining.is_zero() {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        return Err(AnalyzerError::Timeout(self.options.timeout));
+                    }
+                    let msg = match rx.recv_timeout(remaining) {
+                        Ok(msg) => msg,
+                        Err(mpsc::RecvTimeoutError::Timeout) => continue,
+                        Err(mpsc::RecvTimeoutError::Disconnected) => break,
+                    };
                     match msg {
                         StreamLine::Stdout(line) => {
                             if collect_raw {
@@ -493,5 +554,74 @@ mod tests {
         let builder = CommandBuilder::from_exec_string("cargo check --all-targets");
         assert_eq!(builder.program, "cargo");
         assert_eq!(builder.args, vec!["check", "--all-targets"]);
+    }
+
+    #[cfg(unix)]
+    struct NopFilter;
+
+    #[cfg(unix)]
+    impl crate::core::stream::LineFilter for NopFilter {
+        fn feed_line(&mut self, _line: &str) -> Option<String> {
+            None
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_with_status_captures_output() {
+        let builder = CommandBuilder::new("echo").arg("hello").quiet();
+        let output = builder.execute_with_status().unwrap();
+        assert!(output.success());
+        assert_eq!(output.stdout().trim(), "hello");
+        assert!(output.combined().contains("hello"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_with_status_timeout_kills_child() {
+        let builder = CommandBuilder::new("sleep")
+            .arg("30")
+            .quiet()
+            .timeout(Duration::from_millis(200));
+        let start = Instant::now();
+        match builder.execute_with_status() {
+            Err(AnalyzerError::Timeout(d)) => assert_eq!(d, Duration::from_millis(200)),
+            other => panic!("expected Timeout, got {:?}", other.map(|_| ())),
+        }
+        // The child must be killed at the deadline, not left running.
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "timeout must kill the child promptly"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_streaming_timeout_kills_child() {
+        let builder = CommandBuilder::new("sleep")
+            .arg("30")
+            .quiet()
+            .timeout(Duration::from_millis(200));
+        let start = Instant::now();
+        let result = builder.execute_streaming(FilterMode::Streaming(Box::new(NopFilter)));
+        match result {
+            Err(AnalyzerError::Timeout(_)) => {}
+            other => panic!("expected Timeout, got {:?}", other.map(|_| ())),
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(5),
+            "timeout must kill the child promptly"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_execute_streaming_captures_output() {
+        let builder = CommandBuilder::new("echo").arg("hello").quiet();
+        let result = builder
+            .execute_streaming(FilterMode::Streaming(Box::new(NopFilter)))
+            .unwrap();
+        assert_eq!(result.exit_code, 0);
+        assert!(result.raw_stdout.unwrap_or_default().contains("hello"));
     }
 }

@@ -6,11 +6,11 @@ use super::NpmParser;
 
 impl NpmParser {
     /// Parsing NPM Audit Error Formats
-    /// 格式: "npm error code CODE" 或 "npm error message"
+    /// Format: "npm error code CODE" or "npm error message"
     pub(super) fn parse_npm_error(&self, line: &str) -> Option<Issue> {
         let trimmed = line.trim();
 
-        // 匹配 "npm error code XXX"
+        // Matches "npm error code XXX"
         if trimmed.starts_with("npm error code") {
             let code = trimmed.strip_prefix("npm error code").unwrap_or("").trim();
             return Some(Issue::new(
@@ -20,7 +20,7 @@ impl NpmParser {
             ));
         }
 
-        // 匹配 "npm error XXX"（不包括 code 行）
+        // Matches "npm error XXX" (excluding the code line)
         if trimmed.starts_with("npm error") && !trimmed.starts_with("npm error code") {
             let message = trimmed.strip_prefix("npm error").unwrap_or("").trim();
             // Skip some known non-error message lines
@@ -41,7 +41,7 @@ impl NpmParser {
     }
 
     /// Resolving NPM Dependency Missing Errors
-    /// 格式: "npm error missing: package@version, required by package@version"
+    /// Format: "npm error missing: package@version, required by package@version"
     pub(super) fn parse_npm_missing_dep(&self, line: &str) -> Option<Issue> {
         let trimmed = line.trim();
 
@@ -97,7 +97,7 @@ impl NpmParser {
         // Extract package name and version range
         let package_info = trimmed.to_string();
 
-        // 解析 severity
+        // Parse severity
         let severity_line = next_line.trim();
         let severity = severity_line
             .strip_prefix("Severity:")

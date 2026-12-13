@@ -1,4 +1,4 @@
-//! Maven 插件
+//! Maven plugin
 //! Provides support for analyzing Java/Maven projects
 
 pub mod analyzer;

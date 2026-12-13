@@ -52,27 +52,70 @@ pub struct NpmAnalyzer {
 }
 
 impl NpmAnalyzer {
-    /// Builtins with remote (registry) side effects. Local builtins such as
-    /// `install`/`ci`/`rebuild` are part of normal workflows and stay allowed.
-    const REMOTE_SIDE_EFFECT_BUILTINS: [&str; 5] =
-        ["publish", "unpublish", "deprecate", "star", "unstar"];
+    /// Builtins with remote (registry/credentials) side effects. Local
+    /// builtins such as `install`/`ci`/`rebuild` are part of normal workflows
+    /// and stay allowed. The list is deliberately coarse: read-only
+    /// subcommands of these builtins (e.g. `npm access list`, `npm token ls`)
+    /// are also refused, which is acceptable for an analyzer that exists to
+    /// run build/lint/test commands.
+    const REMOTE_SIDE_EFFECT_BUILTINS: [&str; 10] = [
+        "publish",
+        "unpublish",
+        "deprecate",
+        "star",
+        "unstar",
+        "access",
+        "adduser",
+        "login",
+        "logout",
+        "token",
+    ];
 
     /// Return the registry-mutating builtin `command_str` invokes, if any.
     ///
-    /// Only the bare builtin form (`npm publish`) is intercepted. The
-    /// normalized `run <script>` / `exec <tool>` forms address project
+    /// Comparison is case-insensitive because discover rules compile with
+    /// `(?i)` while keeping captured tokens verbatim: `npm PUBLISH` yields
+    /// subcommand `PUBLISH`, and npm itself accepts that spelling.
+    ///
+    /// Only the bare builtin form (`npm publish`) and the nested
+    /// package-manager form (`yarn npm publish` normalized to the subcommand
+    /// `npm publish`) are intercepted. A `run`/`exec` token stops the scan:
+    /// the normalized `run <script>` / `exec <tool>` forms address project
     /// scripts (possibly named "publish") or explicit tool invocations and
     /// stay allowed.
     fn remote_side_effect_command(command_str: &str) -> Option<String> {
-        let first = command_str.trim().split_whitespace().next()?;
-        if matches!(first, "run" | "exec") {
+        let tokens: Vec<&str> = command_str.trim().split_whitespace().collect();
+        let first = *tokens.first()?;
+
+        let is_side_effect = |token: &str| {
+            Self::REMOTE_SIDE_EFFECT_BUILTINS
+                .iter()
+                .any(|b| token.eq_ignore_ascii_case(b))
+        };
+
+        if first.eq_ignore_ascii_case("run") || first.eq_ignore_ascii_case("exec") {
             return None;
         }
-        if Self::REMOTE_SIDE_EFFECT_BUILTINS.contains(&first) {
-            Some(first.to_string())
-        } else {
-            None
+        if is_side_effect(first) {
+            return Some(first.to_ascii_lowercase());
         }
+
+        // Nested package-manager form, e.g. `yarn npm publish` → subcommand
+        // `npm publish`: the builtin token is not the first token, so scan
+        // the remaining tokens one level deep. `run`/`exec` switches back to
+        // project-script/tool semantics and is always allowed.
+        if matches!(first.to_ascii_lowercase().as_str(), "npm" | "pnpm" | "yarn") {
+            for token in tokens.iter().skip(1) {
+                if token.eq_ignore_ascii_case("run") || token.eq_ignore_ascii_case("exec") {
+                    return None;
+                }
+                if is_side_effect(token) {
+                    return Some(token.to_ascii_lowercase());
+                }
+            }
+        }
+
+        None
     }
 
     pub fn new(package_manager: PackageManager) -> Self {
@@ -504,13 +547,58 @@ mod tests {
             NpmAnalyzer::remote_side_effect_command("deprecate foo@1.0.0"),
             Some("deprecate".to_string())
         );
+        // Credential/registry builtins added to the list are intercepted too.
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("token create"),
+            Some("token".to_string())
+        );
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("access list packages"),
+            Some("access".to_string())
+        );
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("login"),
+            Some("login".to_string())
+        );
         // Local builtins stay allowed.
         assert_eq!(NpmAnalyzer::remote_side_effect_command("install"), None);
         assert_eq!(NpmAnalyzer::remote_side_effect_command("ci"), None);
+        assert_eq!(NpmAnalyzer::remote_side_effect_command("whoami"), None);
         // Project scripts stay allowed, even when named like a builtin.
         assert_eq!(NpmAnalyzer::remote_side_effect_command("run publish"), None);
-        // Tool invocations stay allowed.
+        // Tool invocations stay allowed, including via exec.
         assert_eq!(NpmAnalyzer::remote_side_effect_command("run eslint ."), None);
+        assert_eq!(NpmAnalyzer::remote_side_effect_command("exec publish"), None);
+        // Nested package-manager form (yarn catch-all keeps `npm publish`).
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("npm publish"),
+            Some("publish".to_string())
+        );
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("yarn npm publish"),
+            Some("publish".to_string())
+        );
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("yarn npm run publish"),
+            None
+        );
+        // Token equality is exact: lookalike names are not builtins.
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("install my-publish-tool"),
+            None
+        );
+        // Matching is case-insensitive (rules keep captured tokens verbatim).
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("npm PUBLISH"),
+            Some("publish".to_string())
+        );
+        assert_eq!(
+            NpmAnalyzer::remote_side_effect_command("Publish"),
+            Some("publish".to_string())
+        );
+        // Token equality is exact: words merely containing a builtin are not
+        // builtins.
+        assert_eq!(NpmAnalyzer::remote_side_effect_command("publishing"), None);
         // Empty command has nothing to intercept.
         assert_eq!(NpmAnalyzer::remote_side_effect_command(""), None);
     }

@@ -453,11 +453,16 @@ pub fn resolve_command_tools(command: &str, resolver: &ScriptResolver) -> Vec<Np
 }
 
 /// Strip the leading `run`/`exec` normalization prefixes that discover rules
-/// (or users) prepend. The command builder in `analyzer.rs` applies the same
-/// stripping so both agree on the effective first token.
+/// (or users) prepend. Matching is case-insensitive because discover rules
+/// compile with `(?i)` and may echo captured tokens verbatim. The command
+/// builder in `analyzer.rs` applies the same stripping so both agree on the
+/// effective first token.
 pub fn strip_exec_prefixes<T: AsRef<str>>(tokens: &[T]) -> &[T] {
     let mut start = 0;
-    while start < tokens.len() && matches!(tokens[start].as_ref(), "run" | "exec") {
+    while start < tokens.len()
+        && (tokens[start].as_ref().eq_ignore_ascii_case("run")
+            || tokens[start].as_ref().eq_ignore_ascii_case("exec"))
+    {
         start += 1;
     }
     &tokens[start..]

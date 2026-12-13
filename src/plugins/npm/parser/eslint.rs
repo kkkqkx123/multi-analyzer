@@ -84,7 +84,7 @@ impl NpmParser {
         let line = &lines[start_index].1;
         let trimmed = line.trim();
 
-        // ESLint 格式: " 3:7 warning message rule-name"
+        // ESLint format: " 3:7 warning message rule-name"
         // There may be a space at the beginning of the line, followed by the line number:column number
         let parts: Vec<&str> = trimmed.splitn(2, ':').collect();
         if parts.len() < 2 {
@@ -99,7 +99,7 @@ impl NpmParser {
 
         let rest = parts[1];
         // The column number is followed by the level and message
-        // 格式: "7 warning message rule-name"
+        // Format: "7 warning message rule-name"
         let rest_parts: Vec<&str> = rest.splitn(2, |c: char| c.is_whitespace()).collect();
         if rest_parts.len() < 2 {
             return (None, start_index + 1);
@@ -108,8 +108,8 @@ impl NpmParser {
         let col_num = rest_parts[0].trim().parse::<u32>().ok();
         let after_col = rest_parts[1].trim();
 
-        // Resolution Levels and Messages
-        // 格式: "warning message rule-name" 或 "error message rule-name"
+        // Parse the level and message
+        // Format: "warning message rule-name" or "error message rule-name"
         // Also support format: "warning  message  rule-name" (multiple spaces)
         let level_msg_parts: Vec<&str> = after_col.splitn(2, |c: char| c.is_whitespace()).collect();
         if level_msg_parts.is_empty() {
