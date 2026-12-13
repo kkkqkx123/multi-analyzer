@@ -127,6 +127,24 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
+        // npm builtin commands must stay builtins (`npm install`, `npm ci`,
+        // ...): rewriting them to `npm run <builtin>` would require a project
+        // script that usually does not exist.
+        pattern: concat!(
+            r"^npm\s+(access|adduser|bugs|cache|ci|completion|config|create|",
+            r"dedupe|deprecate|diff|dist-tag|docs|doctor|edit|exec|explain|explore|",
+            r"find-dupes|fund|get|help|hook|init|install|install-ci-test|install-test|",
+            r"link|login|logout|ls|list|outdated|owner|pack|ping|pkg|prefix|profile|",
+            r"prune|publish|query|rebuild|repo|root|run-script|sbom|search|set|",
+            r"shrinkwrap|star|stars|stop|team|token|undeprecate|uninstall|unlink|",
+            r"unpublish|unstar|update|version|view|whoami|why|workspace)\b",
+        ),
+        tech_stack: TechStack::Npm,
+        subcommand_template: "{1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
         // `pnpm audit` is a built-in command, not a script.
         pattern: r"^pnpm\s+audit\b",
         tech_stack: TechStack::Pnpm,
@@ -158,6 +176,17 @@ pub const NODE_RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
+        // Catch-all tail preservation: keeps monorepo filters
+        // (`pnpm --filter web run lint`, `pnpm -r run build`), arbitrary
+        // scripts and builtin commands intact instead of dropping them.
+        // Specific rules above win first; this only fills the gaps.
+        pattern: r"^pnpm\s+(.+)$",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "{1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
         // `yarn audit` is a built-in command, not a script.
         pattern: r"^yarn\s+audit\b",
         tech_stack: TechStack::Yarn,
@@ -176,6 +205,16 @@ pub const NODE_RULES: &[CommandRule] = &[
         pattern: r"^yarn\s+(test|lint|typecheck|type-check)\b",
         tech_stack: TechStack::Yarn,
         subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Catch-all tail preservation: keeps `yarn build`, `yarn install`,
+        // `yarn workspace web lint` and `yarn dlx ...` intact. Specific rules
+        // above win first; this only fills the gaps.
+        pattern: r"^yarn\s+(.+)$",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "{1}",
         prefixes: &["yarn"],
         category: "Node.js",
     },
@@ -299,6 +338,15 @@ pub const NODE_RULES: &[CommandRule] = &[
         tech_stack: TechStack::Npm,
         subcommand_template: "run turbo {1}",
         prefixes: &["turbo", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Node.js built-in test runner. The analyzer runs `node` directly
+        // instead of `npx node`, which could resolve to an unrelated package.
+        pattern: r"^(?:node|npx node)\s+--test\b(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run node --test{1}",
+        prefixes: &["node", "npx"],
         category: "Node.js",
     },
 ];
@@ -667,6 +715,24 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
+        // npm builtin commands must stay builtins (`npm install`, `npm ci`,
+        // ...): rewriting them to `npm run <builtin>` would require a project
+        // script that usually does not exist.
+        pattern: concat!(
+            r"^npm\s+(access|adduser|bugs|cache|ci|completion|config|create|",
+            r"dedupe|deprecate|diff|dist-tag|docs|doctor|edit|exec|explain|explore|",
+            r"find-dupes|fund|get|help|hook|init|install|install-ci-test|install-test|",
+            r"link|login|logout|ls|list|outdated|owner|pack|ping|pkg|prefix|profile|",
+            r"prune|publish|query|rebuild|repo|root|run-script|sbom|search|set|",
+            r"shrinkwrap|star|stars|stop|team|token|undeprecate|uninstall|unlink|",
+            r"unpublish|unstar|update|version|view|whoami|why|workspace)\b",
+        ),
+        tech_stack: TechStack::Npm,
+        subcommand_template: "{1}",
+        prefixes: &["npm"],
+        category: "Node.js",
+    },
+    CommandRule {
         // `pnpm audit` is a built-in command, not a script.
         pattern: r"^pnpm\s+audit\b",
         tech_stack: TechStack::Pnpm,
@@ -698,6 +764,17 @@ pub const RULES: &[CommandRule] = &[
         category: "Node.js",
     },
     CommandRule {
+        // Catch-all tail preservation: keeps monorepo filters
+        // (`pnpm --filter web run lint`, `pnpm -r run build`), arbitrary
+        // scripts and builtin commands intact instead of dropping them.
+        // Specific rules above win first; this only fills the gaps.
+        pattern: r"^pnpm\s+(.+)$",
+        tech_stack: TechStack::Pnpm,
+        subcommand_template: "{1}",
+        prefixes: &["pnpm"],
+        category: "Node.js",
+    },
+    CommandRule {
         // `yarn audit` is a built-in command, not a script.
         pattern: r"^yarn\s+audit\b",
         tech_stack: TechStack::Yarn,
@@ -716,6 +793,16 @@ pub const RULES: &[CommandRule] = &[
         pattern: r"^yarn\s+(test|lint|typecheck|type-check)\b",
         tech_stack: TechStack::Yarn,
         subcommand_template: "run {1}",
+        prefixes: &["yarn"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Catch-all tail preservation: keeps `yarn build`, `yarn install`,
+        // `yarn workspace web lint` and `yarn dlx ...` intact. Specific rules
+        // above win first; this only fills the gaps.
+        pattern: r"^yarn\s+(.+)$",
+        tech_stack: TechStack::Yarn,
+        subcommand_template: "{1}",
         prefixes: &["yarn"],
         category: "Node.js",
     },
@@ -839,6 +926,15 @@ pub const RULES: &[CommandRule] = &[
         tech_stack: TechStack::Npm,
         subcommand_template: "run turbo {1}",
         prefixes: &["turbo", "npx"],
+        category: "Node.js",
+    },
+    CommandRule {
+        // Node.js built-in test runner. The analyzer runs `node` directly
+        // instead of `npx node`, which could resolve to an unrelated package.
+        pattern: r"^(?:node|npx node)\s+--test\b(.*)$",
+        tech_stack: TechStack::Npm,
+        subcommand_template: "run node --test{1}",
+        prefixes: &["node", "npx"],
         category: "Node.js",
     },
     // ============ Python ============

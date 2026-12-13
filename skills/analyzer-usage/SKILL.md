@@ -1,6 +1,6 @@
 ---
 name: analyzer-usage
-description: "Analyzes build tool errors from Cargo, NPM, PNPM, Yarn, Mypy, Pytest, Ruff, Black, Maven, Gradle, Go, golangci-lint, .NET, Ruby (Rubocop/RSpec), and C++ (CMake/GCC/Clang/MSVC/ClangFormat). Invoke when user asks to analyze build errors, check code quality issues, or use the analyzer CLI tool."
+description: "Analyzes build tool errors from Cargo, NPM, PNPM, Yarn, tsc, ESLint, Prettier, Jest, Vitest, Mocha, node --test, Playwright, Prisma, Mypy, Pytest, Ruff, Black, Maven, Gradle, Kotlin, Scala, Go, golangci-lint, .NET, Ruby (Rubocop/RSpec), and C++ (CMake/GCC/Clang/MSVC/ClangFormat). Invoke when user asks to analyze build errors, check code quality issues, or use the analyzer CLI tool."
 ---
 
 # Analyzer - Multi-language Build Tool Error Analyzer
@@ -37,9 +37,9 @@ invocation is not supported; wrap the command in `analyzer run "..."` instead.
 | ---------- | ----------- | ------- |
 | Cargo (Rust) | Rust/Cargo build analyzer | `cargo`, `rust` |
 | cargo-nextest | Rust nextest test framework | `cargo-nextest`, `nextest` |
-| NPM (Node.js) | Node.js package manager analyzer | `npm`, `node` |
-| PNPM (Node.js) | PNPM package manager analyzer | `pnpm` |
-| Yarn (Node.js) | Yarn package manager analyzer | `yarn` |
+| NPM (Node.js) | Node.js package manager + script analyzer | `npm`, `node` |
+| PNPM (Node.js) | PNPM package manager + workspace analyzer | `pnpm` |
+| Yarn (Node.js) | Yarn package manager + workspace analyzer | `yarn` |
 | Mypy (Python) | Python type checker analyzer | `mypy` |
 | Pytest (Python) | Python test framework analyzer | `pytest`, `py.test` |
 | Ruff (Python) | Python linter analyzer | `ruff`, `python-lint` |
@@ -87,13 +87,27 @@ analyzer run "black --check ."
 analyzer run "npm run lint"
 analyzer run "npm run typecheck"
 analyzer run "npm audit"
+analyzer run "npm run build"
 
 # Node.js/PNPM
 analyzer run "pnpm lint"
 analyzer run "pnpm typecheck"
+analyzer run "pnpm --filter web run lint"
+analyzer run "pnpm exec playwright test"
 
 # Node.js/Yarn
 analyzer run "yarn lint"
+analyzer run "yarn workspace web test"
+
+# Node.js direct tools
+analyzer run "tsc --noEmit"
+analyzer run "eslint ."
+analyzer run "eslint . --format json"
+analyzer run "prettier --check ."
+analyzer run "jest --ci"
+analyzer run "vitest run"
+analyzer run "mocha test/"
+analyzer run "node --test"
 
 # Java/Maven
 analyzer run "mvn compile -q"

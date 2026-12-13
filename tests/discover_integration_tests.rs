@@ -169,6 +169,7 @@ fn test_npm_typecheck() {
 
 #[test]
 fn test_npm_audit() {
+    // `audit` is an npm builtin, not a script: it must not gain a `run` prefix.
     let r = assert_classified_as("npm audit --production", "npm");
     // `npm audit` is a built-in command, not a script; it must not be
     // rewritten to `run audit`.
@@ -184,12 +185,10 @@ fn test_npm_custom_script() {
 }
 
 #[test]
-fn test_npm_builtin_not_analyzed() {
-    // Built-in package-manager subcommands are not build/lint/test scripts.
-    assert!(matches!(
-        classify_command("npm install"),
-        Classification::Unmatched
-    ));
+fn test_npm_builtin_install() {
+    // `npm install` must stay a builtin command, not become `npm run install`.
+    let r = assert_classified_as("npm install", "npm");
+    assert_subcommand(&r, "install");
 }
 
 // ============================================================================
@@ -198,6 +197,7 @@ fn test_npm_builtin_not_analyzed() {
 
 #[test]
 fn test_pnpm_run_lint() {
+    // pnpm preserves the full argument tail so explicit `run` is not lost.
     let r = assert_classified_as("pnpm run lint", "pnpm");
     assert_subcommand(&r, "run lint");
 }

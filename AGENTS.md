@@ -5,7 +5,7 @@
 A multilingual build tool error analyzer with a plugin-based architecture. It
 classifies raw shell commands, executes the matching build/lint/test tool, parses
 its output, and produces filtered reports. Ten language ecosystems are
-supported through 29 registered analyzer instances.
+supported through 30 registered analyzer instances.
 
 ## Core Architecture
 
@@ -53,7 +53,7 @@ CLI Entry → Config Loader (+ validation) → Core Module → Plugin Module
 | Ecosystem | Analyzers | Supported tools / subcommands              | Test analysis |
 | --------- | --------- | ------------------------------------------ | ------------- |
 | Rust      | `CargoAnalyzer`, `CargoAnalyzer::nextest()` | `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive` | yes |
-| Node.js   | `npm`, `pnpm`, `yarn` analyzers | any `run <script>` (tool resolved from `package.json` scripts: `vite`, `tsup`, `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `playwright`, `next`, `biome`, `oxlint`, `webpack`, `rollup`, `esbuild`, `prisma`, `turbo`), `audit`, `test`; direct tool calls (also via `npx`, normalized to the npx/pnpm-exec/yarn exec form); parser selected by the resolved tool, also detects ESLint, tsc, Prettier, npm audit, Jest/Vitest/Mocha/Playwright, Next.js and bundler/esbuild diagnostics | yes |
+| Node.js   | `npm`, `pnpm`, `yarn` analyzers | any `run <script>` (tool resolved from `package.json` scripts: `vite`, `tsup`, `tsc`, `eslint`, `prettier`, `vitest`, `jest`, `playwright`, `next`, `biome`, `oxlint`, `webpack`, `rollup`, `esbuild`, `prisma`, `turbo`), `audit`, `test`, npm builtins, arbitrary scripts (pnpm `--filter`, yarn workspace); direct tool calls incl. `mocha`/`node --test` (also via `npx`, normalized to the npx/pnpm-exec/yarn exec/node form); parser selected by the resolved tool, also detects ESLint (text+JSON), tsc, Prettier, npm audit, Jest/Vitest/Mocha/Playwright, node:test TAP, Next.js and bundler/esbuild diagnostics | yes |
 | Python    | `mypy`, `pytest`, `ruff`, `black`, `ty` | `mypy [--strict]`, `pytest`, `ruff check/format`, `black`, `ty` | pytest |
 | Java      | `MavenAnalyzer`, `GradleAnalyzer` | `compile/test/verify/package`, `compileJava/test/check` | yes |
 | Kotlin    | `KotlinAnalyzer` | `kotlinc`, `kotlin`, `gradle`/`gradlew`, `mvn` (compiler-driven parsing) | — |

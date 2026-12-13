@@ -1,21 +1,24 @@
 # Analyzer - Multi-language Build Tool Error Analyzer
 
 A multilingual build tool error analyzer with a plugin-based architecture. It
-supports 8 ecosystems through 24 registered analyzer instances: Rust/Cargo,
-Node.js, Python, Java, Go, .NET, Ruby and C/C++.
+supports 10 ecosystems through 30 registered analyzer instances: Rust/Cargo,
+Node.js, Python, Java, Kotlin, Scala, Go, .NET, Ruby and C/C++.
 
 ## Features
 
 - **Multi-language Support**: Analyze errors from various build tools
   - Rust/Cargo: `check`, `clippy`, `build`, `fmt`, `test`, `nextest run/list/archive`
   - Python: `mypy` (incl. `--strict`), `pytest`, `ruff check/format`, `black`, `ty`
-  - Node.js: `npm`/`pnpm`/`yarn` scripts are run as-is; the tool they invoke is
+- Node.js: `npm`/`pnpm`/`yarn` scripts are run as-is; the tool they invoke is
     resolved from `package.json` (`vite`, `tsup`, `tsc`, `eslint`, `prettier`,
     `vitest`, `jest`, `playwright`, `next`, `biome`, `oxlint`, `webpack`,
     `rollup`, `esbuild`, `prisma`, `turbo`) and drives parser selection. Direct
-    tool calls (also via `npx`) are normalized to the package manager exec form;
-    the parser also handles ESLint, tsc, Prettier, npm audit, Jest/Vitest/Mocha/
-    Playwright, Next.js and bundler/esbuild diagnostics
+    tool calls incl. `mocha`/`node --test` (also via `npx`) are normalized to
+    the package manager exec form; npm builtins stay builtins, and monorepo
+    filters (`pnpm --filter`, `yarn workspace`) are preserved. The parser also
+    handles ESLint (stylish/compact/JSON), tsc, Prettier, npm audit,
+    Jest/Vitest/Mocha/Playwright, node:test TAP, Next.js and bundler/esbuild
+    diagnostics
   - Java: Maven `compile/test/verify/package`, Gradle `compileJava/test/check`
   - Go: `go build/test/vet/fmt`, `gofmt`, `golangci-lint run`
   - .NET: `dotnet build/test/format`
@@ -68,11 +71,15 @@ analyzer run "pytest -v --tb=short"
 # Analyze Node.js project
 analyzer run "npm run lint"
 analyzer run "npm run typecheck"
-analyzer run "pnpm audit"
+analyzer run "npm audit"
+analyzer run "pnpm --filter web run lint"
 analyzer run "yarn lint"
 analyzer run "tsc --noEmit"
 analyzer run "eslint ."
 analyzer run "prettier --check ."
+analyzer run "jest --ci"
+analyzer run "vitest run"
+analyzer run "node --test"
 
 # Analyze Java project
 analyzer run "mvn compile -q"

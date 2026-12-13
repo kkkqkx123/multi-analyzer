@@ -116,13 +116,23 @@ impl NpmAnalyzer {
         }
 
         let mut tokens: Vec<&str> = trimmed.split_whitespace().collect();
-        // The discover rules prepend `run`; users may also type the tool name
-        // directly (e.g. `analyzer npm "playwright test"`). Accept both.
-        if tokens.first() == Some(&"run") {
+        // The discover rules may prepend `run` (script form) or `exec`
+        // (package-manager exec form); users may also type the tool name
+        // directly. Accept all three.
+        while matches!(tokens.first(), Some(&"run") | Some(&"exec")) {
             tokens.remove(0);
         }
 
         let tool = *tokens.first()?;
+        // `node --test` must run the interpreter directly: routing it through
+        // `npx node` could resolve to an unrelated package.
+        if tool == "node" {
+            let mut builder = CommandBuilder::new("node");
+            for arg in tokens.iter().skip(1) {
+                builder = builder.arg(*arg);
+            }
+            return Some(builder.env("CI", "true"));
+        }
         // Only tool invocations are rewritten to the exec form. Script names
         // (e.g. `run lint`) are left to the package manager.
         NpmTool::from_token(tool)?;

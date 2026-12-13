@@ -1,13 +1,13 @@
 # Analyzer - 多语言构建工具错误分析器
 
-一款支持多种技术栈的多语言构建工具错误分析器，采用插件化架构，覆盖 8 大生态、24 个已注册分析器：Rust/Cargo、Node.js、Python、Java、Go、.NET、Ruby 和 C/C++。
+一款支持多种技术栈的多语言构建工具错误分析器，采用插件化架构，覆盖 10 大生态、30 个已注册分析器：Rust/Cargo、Node.js、Python、Java、Kotlin、Scala、Go、.NET、Ruby 和 C/C++。
 
 ## 功能特性
 
 - **多语言支持**：分析来自各种构建工具的错误
   - Rust/Cargo: `check`、`clippy`、`build`、`fmt`、`test`、`nextest run/list/archive`
   - Python: `mypy`（含 `--strict`）、`pytest`、`ruff check/format`、`black`、`ty`
-  - Node.js: `npm`/`pnpm`/`yarn` 脚本按原样执行，并从 `package.json` 解析脚本实际调用的工具（`vite`、`tsup`、`tsc`、`eslint`、`prettier`、`vitest`、`jest`、`playwright`、`next`、`biome`、`oxlint`、`webpack`、`rollup`、`esbuild`、`prisma`、`turbo`），据此选择解析器；支持直接调用这些工具（含 `npx` 前缀），自动规范化为对应包管理器的 exec 形式；解析器还能识别 ESLint、tsc、Prettier、npm audit、Jest/Vitest/Mocha/Playwright、Next.js 以及打包器/esbuild 输出
+- Node.js: `npm`/`pnpm`/`yarn` 脚本按原样执行，并从 `package.json` 解析脚本实际调用的工具（`vite`、`tsup`、`tsc`、`eslint`、`prettier`、`vitest`、`jest`、`playwright`、`next`、`biome`、`oxlint`、`webpack`、`rollup`、`esbuild`、`prisma`、`turbo`），据此选择解析器；支持直接调用这些工具及 `mocha`/`node --test`（含 `npx` 前缀），自动规范化为对应包管理器的 exec 形式；npm 内建命令保持内建语义，monorepo 过滤参数（`pnpm --filter`、`yarn workspace`）完整保留；解析器还能识别 ESLint（stylish/compact/JSON）、tsc、Prettier、npm audit、Jest/Vitest/Mocha/Playwright、node:test TAP、Next.js 以及打包器/esbuild 输出
   - Java: Maven `compile/test/verify/package`、Gradle `compileJava/test/check`
   - Go: `go build/test/vet/fmt`、`gofmt`、`golangci-lint run`
   - .NET: `dotnet build/test/format`
@@ -60,10 +60,14 @@ analyzer run "ruff check ."
 # 分析 Node.js 项目
 analyzer run "npm run lint"
 analyzer run "npm run type-check"
-analyzer run "pnpm audit"
+analyzer run "npm audit"
+analyzer run "pnpm --filter web run lint"
 analyzer run "tsc --noEmit"
 analyzer run "eslint ."
 analyzer run "prettier --check ."
+analyzer run "jest --ci"
+analyzer run "vitest run"
+analyzer run "node --test"
 
 # 分析 Java 项目
 analyzer run "mvn compile"

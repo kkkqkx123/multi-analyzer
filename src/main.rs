@@ -993,14 +993,22 @@ fn to_report_options(
 /// File names (`fmt_test.cpp`) and assignments are rejected so they are not
 /// mistaken for test invocations.
 fn is_test_subcommand(subcommand: &Option<SubCommand>) -> bool {
-    subcommand
-        .as_ref()
-        .is_some_and(|cmd| cmd.as_str().split_whitespace().any(is_test_token))
+    subcommand.as_ref().is_some_and(|cmd| {
+        let tokens: Vec<&str> = cmd.as_str().split_whitespace().collect();
+        tokens.iter().any(|token| is_test_token(token))
+            || (tokens
+                .iter()
+                .any(|token| token.eq_ignore_ascii_case("node"))
+                && tokens.contains(&"--test"))
+    })
 }
 
 fn is_test_token(token: &str) -> bool {
     let lower = token.to_lowercase();
-    if matches!(lower.as_str(), "test" | "tests" | "nextest") {
+    if matches!(
+        lower.as_str(),
+        "test" | "tests" | "nextest" | "jest" | "vitest" | "mocha"
+    ) {
         return true;
     }
     if lower.starts_with("tests/") || lower.starts_with("./tests/") {
@@ -1573,6 +1581,30 @@ mod tests {
     #[test]
     fn test_is_test_subcommand_none() {
         assert!(!is_test_subcommand(&None));
+    }
+
+    #[test]
+    fn test_is_test_subcommand_node_test_flag() {
+        assert!(is_test_subcommand(&Some(SubCommand::new(
+            "run node --test"
+        ))));
+        // `--test` alone does not make an unrelated command a test run.
+        assert!(!is_test_subcommand(&Some(SubCommand::new(
+            "run clang --test"
+        ))));
+    }
+
+    #[test]
+    fn test_is_test_subcommand_js_runners() {
+        assert!(is_test_subcommand(&Some(SubCommand::new(
+            "run jest --ci"
+        ))));
+        assert!(is_test_subcommand(&Some(SubCommand::new(
+            "run vitest run"
+        ))));
+        assert!(is_test_subcommand(&Some(SubCommand::new(
+            "run mocha test/"
+        ))));
     }
 
     // ── parse_options_from_args ─────────────────────────────────────

@@ -229,6 +229,67 @@ impl NpmParser {
         (Some(Issue::new(level, message, location)), start_index + 1)
     }
 
+    /// Parse the structured output of `eslint --format json`.
+    ///
+    /// ESLint emits an array of file results, each carrying a `messages`
+    /// array. Detection requires at least one element with `filePath` or
+    /// `messages`, which keeps plain-text output from being misread.
+    fn parse_eslint_json(&self, output: &str) -> Option<Vec<Issue>> {
+        let trimmed = output.trim();
+        if !trimmed.starts_with('[') {
+            return None;
+        }
+        let value: serde_json::Value = serde_json::from_str(trimmed).ok()?;
+        let results = value.as_array()?;
+        if !results
+            .iter()
+            .any(|r| r.get("filePath").is_some() || r.get("messages").is_some())
+        {
+            return None;
+        }
+
+        let mut issues = Vec::new();
+        for result in results {
+            let file_path = result
+                .get("filePath")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            let Some(messages) = result.get("messages").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for message in messages {
+                let severity = message
+                    .get("severity")
+                    .and_then(|v| v.as_u64())
+                    .unwrap_or(0);
+                let level = match severity {
+                    2 => IssueLevel::Error,
+                    1 => IssueLevel::Warning,
+                    _ => continue,
+                };
+                let text = message
+                    .get("message")
+                    .and_then(|v| v.as_str())
+                    .unwrap_or("");
+                let mut location = Location::new(file_path);
+                if let Some(line) = message.get("line").and_then(|v| v.as_u64()) {
+                    location = location.with_line(line as u32);
+                }
+                if let Some(column) = message.get("column").and_then(|v| v.as_u64()) {
+                    location = location.with_column(column as u32);
+                }
+                let mut issue = Issue::new(level, text, location);
+                if let Some(rule) = message.get("ruleId").and_then(|v| v.as_str()) {
+                    if !rule.is_empty() {
+                        issue = issue.with_code(rule);
+                    }
+                }
+                issues.push(issue);
+            }
+        }
+        Some(issues)
+    }
+
     /// Extract ESLint message, separating the rule name from the message
     /// Format: "message text  @typescript-eslint/rule-name" or "message rule-name"
     fn extract_eslint_message(&self, msg_and_rule: &str) -> String {
@@ -889,16 +950,10 @@ impl NpmParser {
             return (None, index + 1);
         }
 
-        // Skip if the next line looks like ESLint format - this is an ESLint context line
-        if index + 1 < lines.len() {
-            let next = lines[index + 1].trim();
-            // ESLint format: "  <number>:<number>   error|warning   message   rule"
-            let re = regex::Regex::new(r"^\s*\d+:\d+\s+error|warning|info").ok();
-            if let Some(re) = re {
-                if re.is_match(next) {
-                    return (None, index + 1);
-                }
-            }
+        // Skip if a following line looks like an ESLint diagnostic: the current
+        // line is then an ESLint file-path context line, not a Prettier report.
+        if Self::has_following_eslint_diagnostic(lines, index) {
+            return (None, index + 1);
         }
 
         // Prettier error format: "[error] src/file.js: SyntaxError: message (line:col)"
@@ -922,14 +977,7 @@ impl NpmParser {
         // Prettier warn format: "[warn] src/file.js"
         if let Some(rest) = trimmed.strip_prefix("[warn] ") {
             let file_path = rest.trim();
-            if file_path.ends_with(".js")
-                || file_path.ends_with(".ts")
-                || file_path.ends_with(".jsx")
-                || file_path.ends_with(".tsx")
-                || file_path.ends_with(".json")
-                || file_path.ends_with(".css")
-                || file_path.ends_with(".html")
-            {
+            if Self::is_prettier_target(file_path) {
                 return (
                     Some(Issue::new(
                         IssueLevel::Warning,
@@ -942,41 +990,81 @@ impl NpmParser {
             return (None, index + 1);
         }
 
-        // Prettier --check output: a line that looks like a file path
-        if (trimmed.starts_with("src/")
-            || trimmed.starts_with("app/")
-            || trimmed.starts_with("components/")
-            || trimmed.starts_with("pages/")
-            || trimmed.starts_with("lib/"))
-            && (trimmed.ends_with(".js")
-                || trimmed.ends_with(".ts")
-                || trimmed.ends_with(".jsx")
-                || trimmed.ends_with(".tsx")
-                || trimmed.ends_with(".json")
-                || trimmed.ends_with(".css")
-                || trimmed.ends_with(".html"))
-            {
-                let path = if let Some(idx) = trimmed.find("  ") {
-                    &trimmed[..idx]
-                } else {
-                    trimmed
-                };
-                return (
-                    Some(Issue::new(
-                        IssueLevel::Warning,
-                        "File not formatted with Prettier".to_string(),
-                        Location::new(path.to_string()),
-                    )),
-                    index + 1,
-                );
-            }
+        // Prettier --check output: a standalone line that looks like a file path.
+        let path = trimmed.split("  ").next().unwrap_or(trimmed).trim();
+        if Self::looks_like_file_path(path) && Self::is_prettier_target(path) {
+            return (
+                Some(Issue::new(
+                    IssueLevel::Warning,
+                    "File not formatted with Prettier".to_string(),
+                    Location::new(path.to_string()),
+                )),
+                index + 1,
+            );
+        }
 
         (None, index + 1)
     }
 
+    /// Extensions Prettier can format and therefore report during `--check`.
+    fn is_prettier_target(path: &str) -> bool {
+        const EXTENSIONS: [&str; 29] = [
+            ".js", ".jsx", ".ts", ".tsx", ".mjs", ".cjs", ".mts", ".cts", ".json", ".json5",
+            ".css", ".scss", ".sass", ".less", ".html", ".vue", ".svelte", ".astro", ".md",
+            ".mdx", ".yaml", ".yml", ".graphql", ".gql", ".toml", ".hbs", ".handlebars",
+            ".xml", ".sh",
+        ];
+        let lower = path.to_ascii_lowercase();
+        EXTENSIONS.iter().any(|ext| lower.ends_with(ext))
+    }
+
+    /// True when a standalone line can be a file path Prettier reported.
+    fn looks_like_file_path(path: &str) -> bool {
+        !path.is_empty()
+            && !path.chars().any(char::is_whitespace)
+            && !path.starts_with('[')
+            && !path.starts_with('-')
+            && (path.contains('/')
+                || path.contains('\\')
+                || Self::is_prettier_target(path))
+    }
+
+    /// True when one of the next few lines is an ESLint diagnostic.
+    ///
+    /// Turbo runs multiple linters in parallel, so an ESLint file-path line
+    /// may be separated from its diagnostic by another package's path line.
+    /// Scanning a small window avoids misreading those paths as Prettier
+    /// `--check` output while still keeping genuine Prettier path lists.
+    fn has_following_eslint_diagnostic(lines: &[String], index: usize) -> bool {
+        let Ok(re) = regex::Regex::new(r"^\s*\d+:\d+\s+(error|warning|info)\b") else {
+            return false;
+        };
+        for next in lines.iter().skip(index + 1).take(3) {
+            let trimmed = next.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if re.is_match(trimmed) {
+                return true;
+            }
+            if trimmed.starts_with("[warn]")
+                || trimmed.starts_with("[error]")
+                || trimmed.starts_with("All matched files")
+                || trimmed.starts_with("Checking formatting")
+            {
+                return false;
+            }
+            if !Self::looks_like_file_path(trimmed) {
+                return false;
+            }
+        }
+        false
+    }
+
     /// Parse Next.js build output. Handles:
-    /// - `./path/to/file.tsx` (file path line)
-    /// - `Error: message` / `Type error: message` (on next line)
+    /// - `./path/to/file.tsx` or `./path/to/file.tsx:line:col` (location line)
+    /// - `Error:` / `Type error:` / `Module not found:` / `Module build failed:`
+    ///   on the next line
     fn parse_next_build_pair(
         &self,
         lines: &[String],
@@ -991,22 +1079,16 @@ impl NpmParser {
             return (None, current_index + 1);
         }
 
-        // Check for file path line (starts with ./ and has known extensions)
-        if !line.starts_with("./") {
+        // Next.js prints a source location line such as `./app/page.tsx:10:5`.
+        // Strip the optional location first so the extension check works for
+        // both the bare path and the `path:line:col` form.
+        let candidate = line.split("  ").next().unwrap_or(line).trim();
+        if candidate.chars().any(char::is_whitespace) {
             return (None, current_index);
         }
 
-        let is_source_file = line.ends_with(".tsx")
-            || line.ends_with(".ts")
-            || line.ends_with(".jsx")
-            || line.ends_with(".js");
-
-        if !is_source_file {
-            return (None, current_index);
-        }
-
-        // Extract file path and optional line:col
-        let (file_path, file_line, file_col) = if let Some((path, loc)) = line.rsplit_once(':') {
+        let (file_path, file_line, file_col) = if let Some((path, loc)) = candidate.rsplit_once(':')
+        {
             if loc.chars().all(|c| c.is_ascii_digit()) {
                 if let Some((path_no_col, line_str)) = path.rsplit_once(':') {
                     if line_str.chars().all(|c| c.is_ascii_digit()) {
@@ -1019,21 +1101,36 @@ impl NpmParser {
                         (path, None, loc.parse::<u32>().ok())
                     }
                 } else {
-                    (line, None, None)
+                    (candidate, None, None)
                 }
             } else {
-                (line, None, None)
+                (candidate, None, None)
             }
         } else {
-            (line, None, None)
+            (candidate, None, None)
         };
 
-        // Look at next line for error message
+        let lower_path = file_path.to_ascii_lowercase();
+        let is_source_file = [".tsx", ".ts", ".jsx", ".js", ".mjs", ".cjs", ".mts", ".cts"]
+            .iter()
+            .any(|ext| lower_path.ends_with(ext));
+        let has_path_shape = file_path.starts_with("./")
+            || file_path.starts_with("../")
+            || file_path.contains('/')
+            || file_path.contains('\\');
+
+        if !is_source_file || !has_path_shape {
+            return (None, current_index);
+        }
+
+        // Look at next line for the error message.
         if current_index + 1 < lines.len() {
             let next_line = lines[current_index + 1].trim();
             if let Some(msg) = next_line
                 .strip_prefix("Error:")
                 .or_else(|| next_line.strip_prefix("Type error:"))
+                .or_else(|| next_line.strip_prefix("Module not found:"))
+                .or_else(|| next_line.strip_prefix("Module build failed:"))
             {
                 let location = {
                     let mut loc = Location::new(file_path.to_string());
@@ -1155,6 +1252,12 @@ impl Default for NpmParser {
 impl OutputParser for NpmParser {
     // Custom parse implementation for NPM output
     fn parse(&self, output: &str) -> ParseResult<Vec<Issue>> {
+        // ESLint's JSON formatter (`--format json`) is a structured document,
+        // not line-oriented text; parse it before any line preprocessing.
+        if let Some(issues) = self.parse_eslint_json(output) {
+            return ParseResult::Full(issues);
+        }
+
         // Pre-process: find matching filter from TOML config, fallback to for_turbo()
         let processor = get_post_processor("turbo run");
         let clean = processor.process(output);
@@ -1355,6 +1458,11 @@ impl TestOutputParser for NpmParser {
             return playwright;
         }
 
+        // Node.js built-in test runner (`node --test`) emits TAP.
+        if let Some(tap) = self.parse_tap_output(output) {
+            return tap;
+        }
+
         let mut result = ParsedTestOutput::new();
 
         // 1. Reuse of existing logic to resolve compilation/type-checking issues
@@ -1427,6 +1535,123 @@ impl TestOutputParser for NpmParser {
 }
 
 impl NpmParser {
+    /// Parse TAP output emitted by the Node.js built-in test runner
+    /// (`node --test`) and other TAP-compatible runners.
+    ///
+    /// TAP is line-oriented: `ok N - name`, `not ok N - name`,
+    /// `# SKIP`/`# TODO` directives, and a summary block with
+    /// `# tests N` / `# pass N` / `# fail N` / `# skip N`.
+    fn parse_tap_output(&self, output: &str) -> Option<ParsedTestOutput> {
+        let mut result = ParsedTestOutput::new();
+        let mut saw_marker = false;
+        let mut tests_total: Option<usize> = None;
+        let mut passed_total: Option<usize> = None;
+        let mut failed_total: Option<usize> = None;
+        let mut skipped_total: Option<usize> = None;
+
+        for raw_line in output.lines() {
+            let line = raw_line.trim();
+            if line.starts_with("TAP version") {
+                saw_marker = true;
+                continue;
+            }
+            if let Some(case) = Self::parse_tap_test_line(line) {
+                saw_marker = true;
+                match case.status {
+                    TestStatus::Passed => result.passed_tests.push(case),
+                    TestStatus::Failed => result.failed_tests.push(case),
+                    TestStatus::Ignored(_) => result.ignored_tests.push(case),
+                }
+                continue;
+            }
+            let Some(directive) = line.strip_prefix('#') else {
+                continue;
+            };
+            let directive = directive.trim();
+            if let Some(v) = Self::tap_count(directive, "tests") {
+                tests_total = Some(v);
+                saw_marker = true;
+            } else if let Some(v) = Self::tap_count(directive, "pass") {
+                passed_total = Some(v);
+                saw_marker = true;
+            } else if let Some(v) = Self::tap_count(directive, "fail") {
+                failed_total = Some(v);
+                saw_marker = true;
+            } else if let Some(v) = Self::tap_count(directive, "skip") {
+                skipped_total = Some(v);
+                saw_marker = true;
+            }
+        }
+
+        if !saw_marker {
+            return None;
+        }
+
+        let passed = passed_total.unwrap_or(result.passed_tests.len());
+        let failed = failed_total.unwrap_or(result.failed_tests.len());
+        let ignored = skipped_total.unwrap_or(result.ignored_tests.len());
+        result.test_summary = Some(TestSummary {
+            total: tests_total.unwrap_or(passed + failed + ignored),
+            passed,
+            failed,
+            ignored,
+            measured: 0,
+            filtered: 0,
+            execution_time: None,
+        });
+        Some(result)
+    }
+
+    /// Parse a single TAP test line: `ok 1 - name` / `not ok 1 - name`.
+    fn parse_tap_test_line(line: &str) -> Option<TestCase> {
+        let (is_fail, rest) = if let Some(rest) = line.strip_prefix("not ok ") {
+            (true, rest)
+        } else {
+            (false, line.strip_prefix("ok ")?)
+        };
+
+        let rest = rest.trim_start();
+        let (number, description) = match rest.split_once(' ') {
+            Some((number, description)) => (number, description),
+            None => (rest, ""),
+        };
+        if number.is_empty() || !number.chars().all(|c| c.is_ascii_digit()) {
+            return None;
+        }
+
+        let description = description.trim_start();
+        let description = description.strip_prefix("- ").unwrap_or(description);
+        let lower = description.to_ascii_lowercase();
+        if lower.contains("# skip") || lower.contains("# todo") {
+            let name = description.split('#').next().unwrap_or(description).trim();
+            return Some(TestCase::new(name, TestStatus::Ignored(None)));
+        }
+
+        let mut name = description
+            .split(" # ")
+            .next()
+            .unwrap_or(description)
+            .trim()
+            .to_string();
+        if name.is_empty() {
+            name = format!("test {}", number);
+        }
+        let status = if is_fail {
+            TestStatus::Failed
+        } else {
+            TestStatus::Passed
+        };
+        Some(TestCase::new(name, status))
+    }
+
+    /// Extract a count from a TAP summary directive such as `tests: 3`.
+    fn tap_count(directive: &str, key: &str) -> Option<usize> {
+        let rest = directive.strip_prefix(key)?;
+        let rest = rest.trim_start();
+        let rest = rest.strip_prefix(':').unwrap_or(rest).trim();
+        rest.split_whitespace().next()?.parse().ok()
+    }
+
     /// Parsing Jest Test Case Lines
     /// 格式: "✓ test name (5 ms)" 或 "✕ test name (5 ms)"
     fn parse_jest_test_line(&self, line: &str) -> Option<TestCase> {
@@ -2795,5 +3020,152 @@ Validation Error Count: 1
         assert_eq!(issues[0].level, IssueLevel::Error);
         assert_eq!(issues[0].location.file_path, "prisma/schema.prisma");
         assert_eq!(issues[0].location.line_number, Some(20));
+    }
+
+    #[test]
+    fn test_parse_eslint_json_format() {
+        let parser = NpmParser::new();
+        let output = r#"[
+            {
+                "filePath": "src/index.ts",
+                "messages": [
+                    {
+                        "ruleId": "@typescript-eslint/no-unused-vars",
+                        "severity": 2,
+                        "message": "'x' is unused",
+                        "line": 4,
+                        "column": 7
+                    },
+                    {
+                        "ruleId": "semi",
+                        "severity": 1,
+                        "message": "Missing semicolon",
+                        "line": 5,
+                        "column": 10
+                    }
+                ],
+                "errorCount": 1,
+                "warningCount": 1
+            }
+        ]"#;
+        let issues = parser.parse(output).data_or_default_owned();
+        assert_eq!(issues.len(), 2);
+        assert_eq!(issues[0].level, IssueLevel::Error);
+        assert_eq!(
+            issues[0].code.as_deref(),
+            Some("@typescript-eslint/no-unused-vars")
+        );
+        assert_eq!(issues[0].location.file_path, "src/index.ts");
+        assert_eq!(issues[0].location.line_number, Some(4));
+        assert_eq!(issues[0].location.column_number, Some(7));
+        assert_eq!(issues[1].level, IssueLevel::Warning);
+        assert_eq!(issues[1].message, "Missing semicolon");
+    }
+
+    #[test]
+    fn test_parse_eslint_json_ignores_non_json_text() {
+        let parser = NpmParser::new();
+        let output = "src/index.ts\n  4:7  error  'x' is unused  no-unused-vars\n";
+        assert!(parser.parse_eslint_json(output).is_none());
+    }
+
+    #[test]
+    fn test_prettier_recognizes_modern_extensions() {
+        let parser = NpmParser::new();
+        for path in [
+            "src/app.mjs",
+            "lib/util.tsx",
+            "styles/main.scss",
+            "docs/guide.mdx",
+            "config/app.yaml",
+            "src/App.vue",
+        ] {
+            let lines = vec![format!("[warn] {}", path)];
+            let (issue, _) = parser.parse_prettier_line_with_context(&lines, 0);
+            let issue = issue.unwrap_or_else(|| panic!("expected prettier issue for {}", path));
+            assert_eq!(issue.location.file_path, path);
+        }
+    }
+
+    #[test]
+    fn test_prettier_recognizes_standalone_paths() {
+        let parser = NpmParser::new();
+        let lines = vec!["components/Button.mjs".to_string()];
+        let (issue, _) = parser.parse_prettier_line_with_context(&lines, 0);
+        assert_eq!(
+            issue.expect("standalone path should be parsed").location.file_path,
+            "components/Button.mjs"
+        );
+    }
+
+    #[test]
+    fn test_prettier_ignores_summary_line() {
+        let parser = NpmParser::new();
+        let lines =
+            vec!["[warn] Code style issues found in the above file(s).".to_string()];
+        let (issue, _) = parser.parse_prettier_line_with_context(&lines, 0);
+        assert!(issue.is_none());
+    }
+
+    #[test]
+    fn test_parse_tap_output() {
+        let parser = NpmParser::new();
+        let output = "\
+TAP version 13
+ok 1 - adds numbers
+not ok 2 - rejects bad input
+ok 3 - skipped case # SKIP not ready
+1..3
+# tests 3
+# pass 1
+# fail 1
+# skip 1
+";
+        let parsed = <NpmParser as TestOutputParser>::parse_test_output(&parser, output);
+        assert_eq!(parsed.passed_tests.len(), 1);
+        assert_eq!(parsed.failed_tests.len(), 1);
+        assert_eq!(parsed.ignored_tests.len(), 1);
+        let summary = parsed.test_summary.expect("TAP summary should be present");
+        assert_eq!(summary.total, 3);
+        assert_eq!(summary.passed, 1);
+        assert_eq!(summary.failed, 1);
+        assert_eq!(summary.ignored, 1);
+    }
+
+    #[test]
+    fn test_parse_tap_ignores_non_tap_output() {
+        let parser = NpmParser::new();
+        assert!(parser.parse_tap_output("PASS src/a.test.js\n").is_none());
+    }
+
+    #[test]
+    fn test_parse_next_build_path_with_location() {
+        let parser = NpmParser::new();
+        let output = "\
+Failed to compile.
+
+./app/page.tsx:10:5
+Type error: Property 'foo' does not exist on type 'Props'.
+
+> Build failed because of webpack errors
+";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert!(issues.iter().any(|issue| {
+            issue.location.file_path == "./app/page.tsx"
+                && issue.location.line_number == Some(10)
+                && issue.location.column_number == Some(5)
+                && issue.message.contains("Property 'foo'")
+        }));
+    }
+
+    #[test]
+    fn test_parse_next_build_bare_relative_path() {
+        let parser = NpmParser::new();
+        let output = "app/dashboard/page.tsx\nModule not found: Can't resolve './chart'\n";
+        let issues = parser.parse(output).data_or_default_owned();
+        assert!(issues.iter().any(|issue| {
+            issue.location.file_path == "app/dashboard/page.tsx"
+                && issue.message.contains("Can't resolve")
+        }));
     }
 }
