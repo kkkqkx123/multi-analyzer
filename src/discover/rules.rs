@@ -10,6 +10,8 @@
 ///
 /// Lower `priority` values are matched first. Within the same priority,
 /// more specific patterns should appear before broad fallback patterns.
+use std::sync::LazyLock;
+
 use crate::core::TechStack;
 
 /// A single command classification rule
@@ -664,562 +666,16 @@ pub const FALLBACK_RULES: &[CommandRule] = &[
 ///
 /// Specific rules appear first, fallback rules last.
 /// Rules are evaluated in order; the first match wins.
-pub const RULES: &[CommandRule] = &[
-    // ============ Rust ============
-    CommandRule {
-        pattern: r"^cargo\s+(check|clippy|test|build|fmt)",
-        tech_stack: TechStack::Cargo,
-        subcommand_template: "{1}",
-        prefixes: &["cargo"],
-        category: "Rust",
-    },
-    CommandRule {
-        pattern: r"^cargo\s+nextest\s+(run|list|archive)\b",
-        tech_stack: TechStack::Nextest,
-        subcommand_template: "nextest {1}",
-        prefixes: &["cargo"],
-        category: "Rust",
-    },
-    // ============ Node.js ============
-    CommandRule {
-        // `npm audit` is a built-in command, not a script.
-        pattern: r"^npm\s+audit\b",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "audit",
-        prefixes: &["npm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // `npm test` / `npm start` are built-in script aliases.
-        pattern: r"^npm\s+(test|start)\b",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run {1}",
-        prefixes: &["npm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // Any explicitly-run script. The script name is not a dispatch key;
-        // the analyzer reads package.json and resolves the tool it invokes.
-        pattern: r"^npm\s+run\s+(\S+)",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run {1}",
-        prefixes: &["npm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // `npm lint` / `npm typecheck` are shorthand for `npm run <script>`.
-        pattern: r"^npm\s+(lint|typecheck|type-check)\b",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run {1}",
-        prefixes: &["npm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // npm builtin commands must stay builtins (`npm install`, `npm ci`,
-        // ...): rewriting them to `npm run <builtin>` would require a project
-        // script that usually does not exist.
-        pattern: concat!(
-            r"^npm\s+(access|adduser|bugs|cache|ci|completion|config|create|",
-            r"dedupe|deprecate|diff|dist-tag|docs|doctor|edit|exec|explain|explore|",
-            r"find-dupes|fund|get|help|hook|init|install|install-ci-test|install-test|",
-            r"link|login|logout|ls|list|outdated|owner|pack|ping|pkg|prefix|profile|",
-            r"prune|publish|query|rebuild|repo|root|run-script|sbom|search|set|",
-            r"shrinkwrap|star|stars|stop|team|token|undeprecate|uninstall|unlink|",
-            r"unpublish|unstar|update|version|view|whoami|why|workspace)\b",
-        ),
-        tech_stack: TechStack::Npm,
-        subcommand_template: "{1}",
-        prefixes: &["npm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // `pnpm audit` is a built-in command, not a script.
-        pattern: r"^pnpm\s+audit\b",
-        tech_stack: TechStack::Pnpm,
-        subcommand_template: "audit",
-        prefixes: &["pnpm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // Any explicitly-run script, resolved through package.json.
-        pattern: r"^pnpm\s+run\s+(\S+)",
-        tech_stack: TechStack::Pnpm,
-        subcommand_template: "run {1}",
-        prefixes: &["pnpm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // `pnpm exec <tool>`: the analyzer normalizes the exec form.
-        pattern: r"^pnpm\s+exec\s+(\S+)",
-        tech_stack: TechStack::Pnpm,
-        subcommand_template: "run {1}",
-        prefixes: &["pnpm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^pnpm\s+(test|lint|typecheck|type-check)\b",
-        tech_stack: TechStack::Pnpm,
-        subcommand_template: "run {1}",
-        prefixes: &["pnpm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // Catch-all tail preservation: keeps monorepo filters
-        // (`pnpm --filter web run lint`, `pnpm -r run build`), arbitrary
-        // scripts and builtin commands intact instead of dropping them.
-        // Specific rules above win first; this only fills the gaps.
-        pattern: r"^pnpm\s+(.+)$",
-        tech_stack: TechStack::Pnpm,
-        subcommand_template: "{1}",
-        prefixes: &["pnpm"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // `yarn audit` is a built-in command, not a script.
-        pattern: r"^yarn\s+audit\b",
-        tech_stack: TechStack::Yarn,
-        subcommand_template: "audit",
-        prefixes: &["yarn"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^yarn\s+run\s+(\S+)",
-        tech_stack: TechStack::Yarn,
-        subcommand_template: "run {1}",
-        prefixes: &["yarn"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^yarn\s+(test|lint|typecheck|type-check)\b",
-        tech_stack: TechStack::Yarn,
-        subcommand_template: "run {1}",
-        prefixes: &["yarn"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // Catch-all tail preservation: keeps `yarn build`, `yarn install`,
-        // `yarn workspace web lint` and `yarn dlx ...` intact. Specific rules
-        // above win first; this only fills the gaps.
-        pattern: r"^yarn\s+(.+)$",
-        tech_stack: TechStack::Yarn,
-        subcommand_template: "{1}",
-        prefixes: &["yarn"],
-        category: "Node.js",
-    },
-    // Direct tool invocations. The tool is explicit in the command, so no
-    // package.json resolution is needed; the analyzer normalizes these to the
-    // package manager's exec form.
-    CommandRule {
-        pattern: r"^(?:playwright|npx playwright)\s+test",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run playwright test",
-        prefixes: &["playwright", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:prisma|npx prisma)\s+(migrate|validate|generate|db\s+push)",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run prisma {1}",
-        prefixes: &["prisma", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:tsc|npx tsc)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run tsc {1}",
-        prefixes: &["tsc", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:eslint|npx eslint)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run eslint {1}",
-        prefixes: &["eslint", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:prettier|npx prettier)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run prettier {1}",
-        prefixes: &["prettier", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:vitest|npx vitest)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run vitest {1}",
-        prefixes: &["vitest", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:jest|npx jest)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run jest {1}",
-        prefixes: &["jest", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:mocha|npx mocha)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run mocha {1}",
-        prefixes: &["mocha", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:vite|npx vite)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run vite {1}",
-        prefixes: &["vite", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:tsup|npx tsup)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run tsup {1}",
-        prefixes: &["tsup", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:next|npx next)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run next {1}",
-        prefixes: &["next", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:webpack|npx webpack)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run webpack {1}",
-        prefixes: &["webpack", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:rollup|npx rollup)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run rollup {1}",
-        prefixes: &["rollup", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:esbuild|npx esbuild)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run esbuild {1}",
-        prefixes: &["esbuild", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:biome|npx biome)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run biome {1}",
-        prefixes: &["biome", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:oxlint|npx oxlint)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run oxlint {1}",
-        prefixes: &["oxlint", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        pattern: r"^(?:turbo|npx turbo)\b\s*(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run turbo {1}",
-        prefixes: &["turbo", "npx"],
-        category: "Node.js",
-    },
-    CommandRule {
-        // Node.js built-in test runner. The analyzer runs `node` directly
-        // instead of `npx node`, which could resolve to an unrelated package.
-        pattern: r"^(?:node|npx node)\s+--test\b(.*)$",
-        tech_stack: TechStack::Npm,
-        subcommand_template: "run node --test{1}",
-        prefixes: &["node", "npx"],
-        category: "Node.js",
-    },
-    // ============ Python ============
-    CommandRule {
-        pattern: r"^mypy\b\s*(.*)$",
-        tech_stack: TechStack::Mypy,
-        subcommand_template: "{1}",
-        prefixes: &["mypy"],
-        category: "Python",
-    },
-    CommandRule {
-        pattern: r"^pytest\b\s*(.*)$",
-        tech_stack: TechStack::Pytest,
-        subcommand_template: "{1}",
-        prefixes: &["pytest"],
-        category: "Python",
-    },
-    CommandRule {
-        pattern: r"^ruff\s+(check|format)\b",
-        tech_stack: TechStack::Ruff,
-        subcommand_template: "{1}",
-        prefixes: &["ruff"],
-        category: "Python",
-    },
-    CommandRule {
-        pattern: r"^black\b\s*(.*)$",
-        tech_stack: TechStack::Black,
-        subcommand_template: "{1}",
-        prefixes: &["black"],
-        category: "Python",
-    },
-    CommandRule {
-        pattern: r"^ty\b\s*(.*)$",
-        tech_stack: TechStack::Ty,
-        subcommand_template: "{1}",
-        prefixes: &["ty"],
-        category: "Python",
-    },
-    // ============ Go ============
-    CommandRule {
-        pattern: r"^go\s+(build|test|vet|fmt)",
-        tech_stack: TechStack::GoBuild,
-        subcommand_template: "{1}",
-        prefixes: &["go"],
-        category: "Go",
-    },
-    CommandRule {
-        pattern: r"^gofmt\b",
-        tech_stack: TechStack::GoBuild,
-        subcommand_template: "fmt",
-        prefixes: &["gofmt"],
-        category: "Go",
-    },
-    CommandRule {
-        pattern: r"^golangci-lint\s+run\b",
-        tech_stack: TechStack::GolangciLint,
-        subcommand_template: "run",
-        prefixes: &["golangci-lint"],
-        category: "Go",
-    },
-    // ============ Java ============
-    CommandRule {
-        pattern: r"^mvn\s+(compile|test|verify|package)",
-        tech_stack: TechStack::Maven,
-        subcommand_template: "{1}",
-        prefixes: &["mvn"],
-        category: "Java",
-    },
-    CommandRule {
-        pattern: r"^(gradle|gradlew)\s+(compileJava|test|check)",
-        tech_stack: TechStack::Gradle,
-        subcommand_template: "{2}",
-        prefixes: &["gradle", "gradlew"],
-        category: "Java",
-    },
-    // ============ Kotlin ============
-    CommandRule {
-        pattern: r"^kotlinc\b\s*(.*)$",
-        tech_stack: TechStack::Kotlin,
-        subcommand_template: "{1}",
-        prefixes: &["kotlinc"],
-        category: "Kotlin",
-    },
-    CommandRule {
-        pattern: r"^kotlin\b\s+(.*)$",
-        tech_stack: TechStack::Kotlin,
-        subcommand_template: "{1}",
-        prefixes: &["kotlin"],
-        category: "Kotlin",
-    },
-    // ============ Scala ============
-    CommandRule {
-        pattern: r"^scalac\b\s*(.*)$",
-        tech_stack: TechStack::Scala,
-        subcommand_template: "{1}",
-        prefixes: &["scalac"],
-        category: "Scala",
-    },
-    CommandRule {
-        pattern: r"^scala-cli\b\s*(.*)$",
-        tech_stack: TechStack::Scala,
-        subcommand_template: "scala-cli {1}",
-        prefixes: &["scala-cli"],
-        category: "Scala",
-    },
-    CommandRule {
-        pattern: r"^sbt\b\s*(.*)$",
-        tech_stack: TechStack::Scala,
-        subcommand_template: "{1}",
-        prefixes: &["sbt"],
-        category: "Scala",
-    },
-    CommandRule {
-        pattern: r"^scala\b\s+(.*)$",
-        tech_stack: TechStack::Scala,
-        subcommand_template: "scala {1}",
-        prefixes: &["scala"],
-        category: "Scala",
-    },
-    // ============ .NET ============
-    CommandRule {
-        pattern: r"^dotnet\s+(restore|build|test|format)",
-        tech_stack: TechStack::Dotnet,
-        subcommand_template: "{1}",
-        prefixes: &["dotnet"],
-        category: ".NET",
-    },
-    // ============ Ruby ============
-    CommandRule {
-        pattern: r"^rubocop\b\s*(.*)$",
-        tech_stack: TechStack::Rubocop,
-        subcommand_template: "{1}",
-        prefixes: &["rubocop"],
-        category: "Ruby",
-    },
-    CommandRule {
-        pattern: r"^(bundle\s+exec\s+)?rspec\b\s*(.*)$",
-        tech_stack: TechStack::Rspec,
-        subcommand_template: "{2}",
-        prefixes: &["rspec", "bundle"],
-        category: "Ruby",
-    },
-    CommandRule {
-        pattern: r"^(bundle\s+exec\s+)?rake\b\s*(.*)$",
-        tech_stack: TechStack::Rubocop,
-        subcommand_template: "rake {2}",
-        prefixes: &["rake", "bundle"],
-        category: "Ruby",
-    },
-    CommandRule {
-        pattern: r"^(bundle\s+exec\s+)?rails\b\s*(.*)$",
-        tech_stack: TechStack::Rubocop,
-        subcommand_template: "rails {2}",
-        prefixes: &["rails", "bundle"],
-        category: "Ruby",
-    },
-    // ============ C++ ============
-    CommandRule {
-        pattern: r"^cmake\s+(--build\b|-S\b)",
-        tech_stack: TechStack::CMake,
-        subcommand_template: "{1}",
-        prefixes: &["cmake"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^ctest\b\s*(.*)$",
-        tech_stack: TechStack::CTest,
-        subcommand_template: "{1}",
-        prefixes: &["ctest"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(gcc|g\+\+)\s+.*(-c\b|-fsyntax-only\b)",
-        tech_stack: TechStack::Gcc,
-        subcommand_template: "-fsyntax-only",
-        prefixes: &["gcc", "g++"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(clang|clang\+\+)\s+.*(-c\b|-fsyntax-only\b)",
-        tech_stack: TechStack::Clang,
-        subcommand_template: "-fsyntax-only",
-        prefixes: &["clang", "clang++"],
-        category: "C++",
-    },
-    CommandRule {
-        // Pass the original flags through verbatim: clang-format rejects
-        // duplicated flags (e.g. two `--dry-run`), so canonicalizing them
-        // would break the common `clang-format --dry-run [--Werror]` checks.
-        pattern: r"^clang-format\b\s*(.*)$",
-        tech_stack: TechStack::ClangFormat,
-        subcommand_template: "{1}",
-        prefixes: &["clang-format"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^clang-tidy\b\s*(.*)$",
-        tech_stack: TechStack::ClangTidy,
-        subcommand_template: "{1}",
-        prefixes: &["clang-tidy"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^clang-check\b\s*(.*)$",
-        tech_stack: TechStack::ClangCheck,
-        subcommand_template: "{1}",
-        prefixes: &["clang-check"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(?:include-what-you-use|iwyu)\b\s*(.*)$",
-        tech_stack: TechStack::IncludeWhatYouUse,
-        subcommand_template: "{1}",
-        prefixes: &["include-what-you-use", "iwyu"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(cl\.exe|cl|msvc)\s+",
-        tech_stack: TechStack::Msvc,
-        subcommand_template: "/Zs",
-        prefixes: &["cl", "msvc"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^meson\s+(setup|compile|test|introspect|configure|install|dist)\b",
-        tech_stack: TechStack::Meson,
-        subcommand_template: "{1}",
-        prefixes: &["meson"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^ninja\s+(.*)$",
-        tech_stack: TechStack::Ninja,
-        subcommand_template: "{1}",
-        prefixes: &["ninja"],
-        category: "C++",
-    },
-    // Bare-command rules (option-driven mode): with no subcommand the full
-    // command is assembled from analyzer options (--build-dir, --source-dir,
-    // --target-files, ...). These stacks all allow a default command.
-    CommandRule {
-        pattern: r"^cmake\s*$",
-        tech_stack: TechStack::CMake,
-        subcommand_template: "",
-        prefixes: &["cmake"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(gcc|g\+\+)\s*$",
-        tech_stack: TechStack::Gcc,
-        subcommand_template: "",
-        prefixes: &["gcc", "g++"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(clang|clang\+\+)\s*$",
-        tech_stack: TechStack::Clang,
-        subcommand_template: "",
-        prefixes: &["clang", "clang++"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^(cl|cl\.exe|msvc)\s*$",
-        tech_stack: TechStack::Msvc,
-        subcommand_template: "",
-        prefixes: &["cl", "msvc"],
-        category: "C++",
-    },
-    CommandRule {
-        pattern: r"^meson\s*$",
-        tech_stack: TechStack::Meson,
-        subcommand_template: "",
-        prefixes: &["meson"],
-        category: "C++",
-    },
-    // ============ Broad fallback patterns (lower priority, after specific rules) ============
-    // dotnet: any subcommand not covered above
-    CommandRule {
-        pattern: r"^dotnet\s+(\S+)",
-        tech_stack: TechStack::Dotnet,
-        subcommand_template: "{1}",
-        prefixes: &["dotnet"],
-        category: "Fallback",
-    },
-];
+///
+/// The table is derived from [`RULE_SETS`] so every rule exists exactly once
+/// in the source. Add new rules to the per-category `*_RULES` table and
+/// register the table in `RULE_SETS`; do not duplicate rules here.
+pub static RULES: LazyLock<Vec<CommandRule>> = LazyLock::new(|| {
+    RULE_SETS
+        .iter()
+        .flat_map(|rs| rs.rules.iter().cloned())
+        .collect()
+});
 
 /// Look up a rule by its 0-based index in RULES
 pub fn rule_by_index(idx: usize) -> Option<&'static CommandRule> {
@@ -1465,5 +921,55 @@ mod format_detection_tests {
     fn test_detect_format_no_match() {
         let lines = ["some unrelated output"];
         assert_eq!(detect_format(&lines, GO_FORMAT_RULES), None);
+    }
+}
+
+#[cfg(test)]
+mod rule_table_tests {
+    use super::*;
+
+    /// The flat table is derived from `RULE_SETS`, so both counting paths must
+    /// always agree. Guards against rules being added to `RULE_SETS` tables
+    /// while the flat-table derivation is broken.
+    #[test]
+    fn test_flat_table_matches_rule_sets() {
+        assert_eq!(flat_rule_count(), total_rule_count());
+    }
+
+    /// Every rule in `RULE_SETS` must appear in the derived flat table, in
+    /// evaluation order (Rust first, Fallback last).
+    #[test]
+    fn test_flat_table_preserves_rule_set_order() {
+        let flat: Vec<&CommandRule> = RULES.iter().collect();
+        let grouped: Vec<&CommandRule> = RULE_SETS
+            .iter()
+            .flat_map(|rs| rs.rules.iter())
+            .collect();
+        assert_eq!(flat.len(), grouped.len());
+        for (flat_rule, grouped_rule) in flat.iter().zip(grouped.iter()) {
+            assert_eq!(
+                (flat_rule.pattern, flat_rule.subcommand_template),
+                (grouped_rule.pattern, grouped_rule.subcommand_template)
+            );
+        }
+        assert_eq!(flat.first().unwrap().category, "Rust");
+        assert_eq!(flat.last().unwrap().category, "Fallback");
+    }
+
+    /// Index-based lookup stays stable after the derivation refactor.
+    #[test]
+    fn test_rule_by_index_round_trip() {
+        for idx in 0..flat_rule_count() {
+            let rule = rule_by_index(idx).expect("index within table");
+            assert_eq!(
+                find_rules_by_category(rule.category)
+                    .iter()
+                    .any(|r| r.pattern == rule.pattern),
+                true,
+                "rule {} should belong to its category table",
+                rule.pattern
+            );
+        }
+        assert!(rule_by_index(flat_rule_count()).is_none());
     }
 }

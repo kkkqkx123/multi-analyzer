@@ -7,6 +7,6 @@ pub mod scripts;
 
 pub use analyzer::NpmAnalyzer;
 pub use scripts::{
-    resolve_command_tools, resolve_primary_tool, test_override, NpmTool, ResolvedScript,
-    ScriptResolver,
+    resolve_command_tools, resolve_primary_tool, split_args, strip_exec_prefixes, test_override,
+    NpmTool, ResolvedScript, ScriptResolver,
 };

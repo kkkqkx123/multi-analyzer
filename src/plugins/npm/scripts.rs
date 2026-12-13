@@ -71,16 +71,31 @@ impl NpmTool {
 
     /// Detect a tool from an executable token (with optional path and
     /// platform-specific extension) or a scoped package name.
+    ///
+    /// Matching is exact: a token like `my-playwright-utils` must not be
+    /// misread as the Playwright tool, which would narrow the output parser
+    /// and drop unrelated diagnostics.
     pub fn from_token(token: &str) -> Option<Self> {
         let lowered = token.to_ascii_lowercase();
 
         // Scoped packages such as `@biomejs/biome` or `@playwright/test`
         // expose the tool inside the scope rather than as the leaf name.
-        if lowered.contains("playwright") {
-            return Some(NpmTool::Playwright);
-        }
-        if lowered.contains("biome") {
-            return Some(NpmTool::Biome);
+        // Match the scope or leaf exactly; other scoped packages (`@vue/cli`,
+        // `@types/node`, `@scope/my-playwright-utils`) are not known tools.
+        if lowered.starts_with('@') {
+            let mut parts = lowered.splitn(3, '/');
+            let scope = parts.next().unwrap_or("").trim_start_matches('@');
+            let leaf = parts.next().unwrap_or("");
+            // A scoped package must have a leaf (`@playwright` alone is
+            // malformed and is not a tool).
+            if leaf.is_empty() {
+                return None;
+            }
+            return match (scope, leaf) {
+                ("playwright", _) | (_, "playwright") => Some(NpmTool::Playwright),
+                ("biomejs", _) | (_, "biome") => Some(NpmTool::Biome),
+                _ => None,
+            };
         }
 
         let base = basename(&lowered);
@@ -408,21 +423,21 @@ pub fn resolve_command_tools(command: &str, resolver: &ScriptResolver) -> Vec<Np
         return Vec::new();
     }
 
-    let mut tokens = trimmed.split_whitespace();
-    let Some(first) = tokens.next() else {
+    let all: Vec<&str> = trimmed.split_whitespace().collect();
+    let tokens = strip_exec_prefixes(&all);
+    let Some(first) = tokens.first() else {
         return Vec::new();
     };
 
-    if first == "run" {
-        if let Some(script) = tokens.next() {
-            if let Some(resolved) = resolver.resolve(script) {
-                return resolved.tools;
-            }
-            // `pnpm exec tsc` is normalized to `run tsc`; there may be no
-            // script of that name, so fall back to the tool name itself.
-            if let Some(tool) = NpmTool::from_token(script) {
-                return vec![tool];
-            }
+    if all.len() != tokens.len() {
+        // `run <script>` / `exec <tool>`: resolve through the manifest; fall
+        // back to the tool name itself when no script exists (e.g.
+        // `pnpm exec tsc` normalized to `run tsc`).
+        if let Some(resolved) = resolver.resolve(first) {
+            return resolved.tools;
+        }
+        if let Some(tool) = NpmTool::from_token(first) {
+            return vec![tool];
         }
         return Vec::new();
     }
@@ -435,6 +450,78 @@ pub fn resolve_command_tools(command: &str, resolver: &ScriptResolver) -> Vec<Np
         .resolve(first)
         .map(|resolved| resolved.tools)
         .unwrap_or_default()
+}
+
+/// Strip the leading `run`/`exec` normalization prefixes that discover rules
+/// (or users) prepend. The command builder in `analyzer.rs` applies the same
+/// stripping so both agree on the effective first token.
+pub fn strip_exec_prefixes<T: AsRef<str>>(tokens: &[T]) -> &[T] {
+    let mut start = 0;
+    while start < tokens.len() && matches!(tokens[start].as_ref(), "run" | "exec") {
+        start += 1;
+    }
+    &tokens[start..]
+}
+
+/// Split a command string into argv, respecting single and double quotes.
+///
+/// Shell semantics: quotes group whitespace but do not become part of the
+/// argument (`eslint "src/a b.ts"` yields one `src/a b.ts` argument). A
+/// backslash escapes the next character, both inside double quotes and
+/// outside quotes.
+pub fn split_args(command: &str) -> Vec<String> {
+    let mut args: Vec<String> = Vec::new();
+    let mut current = String::new();
+    let mut has_token = false;
+    let mut quote: Option<char> = None;
+    let mut chars = command.chars().peekable();
+
+    while let Some(c) = chars.next() {
+        match quote {
+            Some(q) => {
+                if c == '\\' && q == '"' {
+                    match chars.peek() {
+                        Some(&next) if next == '"' || next == '\\' => {
+                            current.push(next);
+                            chars.next();
+                        }
+                        _ => current.push(c),
+                    }
+                } else if c == q {
+                    quote = None;
+                } else {
+                    current.push(c);
+                }
+            }
+            None => match c {
+                ' ' | '\t' | '\n' | '\r' => {
+                    if has_token {
+                        args.push(std::mem::take(&mut current));
+                        has_token = false;
+                    }
+                }
+                '\'' | '"' => {
+                    quote = Some(c);
+                    has_token = true;
+                }
+                '\\' => {
+                    has_token = true;
+                    if let Some(&next) = chars.peek() {
+                        current.push(next);
+                        chars.next();
+                    }
+                }
+                _ => {
+                    has_token = true;
+                    current.push(c);
+                }
+            },
+        }
+    }
+    if has_token || !current.is_empty() {
+        args.push(current);
+    }
+    args
 }
 
 /// Return the single concrete tool a command resolves to, if any.
@@ -584,6 +671,20 @@ mod tests {
     }
 
     #[test]
+    fn test_from_token_rejects_lookalike_tokens() {
+        // Tokens that merely contain a tool name must not resolve to that
+        // tool: a false positive narrows the output parser and drops other
+        // diagnostics.
+        assert_eq!(NpmTool::from_token("my-playwright-utils"), None);
+        assert_eq!(NpmTool::from_token("@scope/my-playwright-utils"), None);
+        assert_eq!(NpmTool::from_token("playwright-report"), None);
+        assert_eq!(NpmTool::from_token("@types/node"), None);
+        assert_eq!(NpmTool::from_token("@vue/cli"), None);
+        // Scoped packages without a slash (malformed) are not tools either.
+        assert_eq!(NpmTool::from_token("@playwright"), None);
+    }
+
+    #[test]
     fn test_split_shell_segments_respects_quotes() {
         assert_eq!(
             split_shell_segments(r#"eslint . && prettier --check "src/a b.ts""#),
@@ -700,6 +801,58 @@ mod tests {
         // Direct tool invocations are resolved without a script body.
         assert_eq!(test_override_with("playwright test", &scripts), Some(true));
         assert_eq!(test_override_with("tsc --noEmit", &scripts), Some(false));
+    }
+
+    #[test]
+    fn test_resolve_repeated_exec_prefixes() {
+        let scripts = resolver(&[("lint", "eslint .")]);
+
+        // Repeated normalization prefixes are stripped, mirroring the
+        // command builder.
+        assert_eq!(
+            resolve_command_tools("run run lint", &scripts),
+            vec![NpmTool::Eslint]
+        );
+        // `exec` is stripped the same way.
+        assert_eq!(resolve_command_tools("exec tsc", &scripts), vec![NpmTool::Tsc]);
+        // A bare prefix with nothing after it resolves to nothing.
+        assert_eq!(resolve_command_tools("run", &scripts), Vec::new());
+    }
+
+    #[test]
+    fn test_strip_exec_prefixes() {
+        assert_eq!(strip_exec_prefixes(&["run", "lint"]), ["lint"]);
+        assert_eq!(strip_exec_prefixes(&["exec", "run", "tsc"]), ["tsc"]);
+        assert_eq!(strip_exec_prefixes(&["vitest", "run"]), ["vitest", "run"]);
+        let empty: Vec<&str> = Vec::new();
+        assert_eq!(strip_exec_prefixes(&empty), Vec::<&str>::new());
+    }
+
+    #[test]
+    fn test_split_args_respects_quotes() {
+        assert_eq!(
+            split_args(r#"eslint "src/a b.ts" --fix"#),
+            vec!["eslint", "src/a b.ts", "--fix"]
+        );
+        assert_eq!(
+            split_args("vitest run 'tests/e2e suite.spec.ts'"),
+            vec!["vitest", "run", "tests/e2e suite.spec.ts"]
+        );
+        // Escaped quotes survive inside double quotes; single quotes do not
+        // interpret backslashes.
+        assert_eq!(
+            split_args(r#"prettier --write "say \"hi\".md""#),
+            vec!["prettier", "--write", r#"say "hi".md"#]
+        );
+        // Single quotes group whitespace but keep backslashes literal.
+        assert_eq!(
+            split_args(r"echo 'keep \backslash'"),
+            vec!["echo", r"keep \backslash"]
+        );
+        // Quotes that never open (stray) are still grouped correctly.
+        assert_eq!(split_args("eslint ."), vec!["eslint", "."]);
+        assert_eq!(split_args("   "), Vec::<String>::new());
+        assert_eq!(split_args(""), Vec::<String>::new());
     }
 
     #[test]

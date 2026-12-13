@@ -22,9 +22,30 @@ pub fn data_dir() -> PathBuf {
     project_root().join("tests/data")
 }
 
-/// Get raw command output directory (generated at runtime)
+/// Runtime artifact root: `target/test-artifacts/`.
+///
+/// Files written here are throwaway artifacts of the current test run.
+/// They must never land in `tests/data/`: that directory holds
+/// git-tracked fixtures, and overwriting them from a test run silently
+/// replaces curated baseline data with whatever the local environment
+/// produced (e.g. error text from a missing toolchain).
+/// Regenerate the tracked fixtures explicitly with
+/// `tools/generate-fixtures.sh` instead.
+fn artifacts_dir() -> PathBuf {
+    let dir = project_root()
+        .join("target")
+        .join("test-artifacts");
+    fs::create_dir_all(&dir).expect("Failed to create test-artifacts directory");
+    dir
+}
+
+/// Directory for raw command output captured during a test run.
+///
+/// Lives under `target/` (git-ignored). The git-tracked copies under
+/// `tests/data/raw_output/` are fixtures regenerated only via
+/// `tools/generate-fixtures.sh --commit`.
 pub fn raw_output_dir() -> PathBuf {
-    let dir = data_dir().join("raw_output");
+    let dir = artifacts_dir().join("raw_output");
     fs::create_dir_all(&dir).expect("Failed to create raw_output directory");
     dir
 }
@@ -34,9 +55,12 @@ pub fn samples_dir() -> PathBuf {
     data_dir().join("samples")
 }
 
-/// Get reports output directory
+/// Directory for generated Markdown reports.
+///
+/// Lives under `target/` (git-ignored) for the same reason as
+/// [`raw_output_dir`].
 pub fn reports_dir() -> PathBuf {
-    let dir = data_dir().join("reports");
+    let dir = artifacts_dir().join("reports");
     fs::create_dir_all(&dir).expect("Failed to create reports directory");
     dir
 }
